@@ -43,12 +43,23 @@ published yet.
 
 ## 3. Register the package user
 
-`pkg_create` only accepts `@newuser`/`@newgroup` names that start with `_` and
-are listed in the tree's user database. Signet uses uid 906:
+The package makes `_signet`, uid and gid 906, as `@newuser` and `@newgroup`.
+`pkg_create` refuses a user that is not in the ports tree's
+`infrastructure/db/user.list`, and `_signet` is not upstream. The port's
+`pre-fake` target adds its line to the tree's copy when it is missing, before the
+fake install and the package (the framework does not let a port define
+`pre-package`), and stops if 906 or `_signet` is already someone else's. An
+update of the ports tree takes the line out again; the next build puts it back.
+The line, with the port's own `PKGPATH`:
+
+```
+906	_signet		_signet		www/signet
+```
+
+Nothing needs doing by hand. To check for a clash before building:
 
 ```sh
-grep -w 906 /usr/ports/infrastructure/db/user.list   # must be empty
-printf '906\t_signet\t\t_signet\t\twww/signet\n' | doas tee -a \
+grep -E '^906[[:space:]]|[[:space:]]_signet[[:space:]]' \
 	/usr/ports/infrastructure/db/user.list
 ```
 

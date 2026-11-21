@@ -49,6 +49,33 @@ do-build:
 		-ldflags "-X main.buildTime=$$(date -u +%Y-%m-%dT%H:%M:%SZ) -X main.defaultConfig=${SYSCONFDIR}/signet/config.yaml" \
 		-o ${WRKBUILD}/signet ./cmd/signet
 
+# The user.  pkg_create refuses the PLIST's @newuser and @newgroup unless
+# _signet is in the ports tree's user.list, and it is not upstream, so its
+# line is added here when it is missing; an update of the ports tree takes it
+# out again.  The framework does not let a port define pre-package, so this is
+# pre-fake, which runs as root before the fake install and the package.  It
+# refuses if 906 or _signet is already someone else's.
+SIGNET_ID =	906
+USER_LIST =	${PORTSDIR}/infrastructure/db/user.list
+# Ours, and anything that would clash with it.
+SIGNET_SP =	[[:space:]]
+USER_OURS =	^${SIGNET_ID}${SIGNET_SP}+_signet${SIGNET_SP}+_signet${SIGNET_SP}
+USER_CLASH =	^${SIGNET_ID}${SIGNET_SP}|${SIGNET_SP}_signet${SIGNET_SP}
+
+pre-fake:
+	@u=${USER_LIST}; \
+	if grep -Eq '${USER_OURS}' $$u; then \
+		:; \
+	elif grep -Eq '${USER_CLASH}' $$u; then \
+		echo >&2 "Error: ${SIGNET_ID} or _signet is taken in $$u:"; \
+		grep -E '${USER_CLASH}' $$u >&2; \
+		exit 1; \
+	else \
+		printf '%s\t_signet\t\t_signet\t\t%s\n' \
+		    ${SIGNET_ID} ${PKGPATH} >>$$u; \
+		echo "===>  Registered _signet (${SIGNET_ID}) in $$u"; \
+	fi
+
 # do-build writes the binary to ${WRKBUILD}; the module's own install target
 # would look for ${MODGO_WORKSPACE}/bin, which this port never populates.
 do-install:
