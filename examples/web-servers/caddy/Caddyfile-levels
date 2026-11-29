@@ -1,0 +1,75 @@
+(signet) {
+	@signet path /login /logout /session /recover /register /account
+	handle @signet {
+		reverse_proxy 127.0.0.1:9090
+	}
+	handle /webauthn/* {
+		reverse_proxy 127.0.0.1:9090
+	}
+	handle /email-pin/* {
+		reverse_proxy 127.0.0.1:9090
+	}
+	handle /avatar/* {
+		reverse_proxy 127.0.0.1:9090
+	}
+	handle /static/js/webauthn.js {
+		reverse_proxy 127.0.0.1:9090
+	}
+}
+
+# A directory open to the sessions whose claim "tier" is one of the values
+# given: signet's /session answers 200, 403 or 401 (signet-api(7), the claim
+# check).  401 goes to the login page and comes back; 403 shows /upgrade.html
+# with status 403.
+(level) {
+	forward_auth 127.0.0.1:9090 {
+		uri /session?claim=tier&in={args[0]}
+		@unauthenticated status 401
+		handle_response @unauthenticated {
+			redir * /login?referrer={uri} 302
+		}
+		@forbidden status 403
+		handle_response @forbidden {
+			rewrite * /upgrade.html
+			file_server {
+				status 403
+			}
+		}
+	}
+	file_server
+}
+
+# signet variant: listen: ":9090"  (TCP on loopback)
+#
+# A static members' site with one directory per membership level, as scribe
+# builds it.  A level admits the levels above it too, so each directory lists
+# every value that may open it.  The claims hook gives each account its
+# "tier" at sign-in; a list claim such as RADIUS "groups" works the same way.
+#
+# Members often arrive by a link in mail: with signet's default
+# cookie_samesite: strict the browser leaves the cookie out of such a visit,
+# and a signed-in member is asked to sign in again.  cookie_samesite: lax keeps
+# them signed in.
+#
+# http:// is plain HTTP, which browsers will not send signet's cookie over
+# unless cookie_secure is false.  Drop the http:// and Caddy terminates TLS.
+
+http://members.example.com {
+	import signet
+	root * /var/www/members
+
+	handle /basic/* {
+		import level basic,advanced,vip
+	}
+	handle /advanced/* {
+		import level advanced,vip
+	}
+	handle /vip/* {
+		import level vip
+	}
+
+	# Everything else, /upgrade.html included, is open to anyone.
+	handle {
+		file_server
+	}
+}

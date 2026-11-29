@@ -18,7 +18,8 @@ man-page form is `signet-api(7)`.
   With RADIUS on, `email` may be a plain name, which RADIUS servers check
   (section 4.7e); such an account's `email` in `/session` is empty.
 - Ask about a session: `GET /session` → `200 {"valid":true,...}` or
-  `401 {"valid":false,...}`.
+  `401 {"valid":false,...}`. A proxy can add `?claim=tier&in=basic,vip` to get
+  `403` for a session whose claim is not one of those (section 4.4).
 - Sign out: `GET` or `POST /logout` → deletes the session, expires the cookie.
 - A backend validates a cookie it received from a browser with
   `POST /api/v1/validate` plus an `X-API-Key` header.
@@ -80,6 +81,13 @@ A sign-in creates a row in the session store and sets:
 Set-Cookie: signetid=<token>:<signature>; Path=/; Max-Age=86400; HttpOnly; SameSite=Strict
 ```
 
+- `SameSite` is `Strict` unless `cookie_samesite: lax`. With `Strict` a browser
+  following a link from another site, such as a link in mail, arrives without the
+  cookie, and a forward-auth proxy sends a person who is signed in to sign in again.
+  `Lax` also sends it on such top-level GET navigations, and on nothing else from
+  another site. Every state-changing request is a POST or DELETE, which is refused
+  from another origin either way (section 1).
+
 - `token` is 32 random bytes as 64 hex characters. `signature` is the SHA-256
   of `cookie_secret` followed by the token, in hex. It is not an HMAC, and needs
   none: the token is also looked up in the session store, so a signature alone
@@ -106,7 +114,7 @@ Set-Cookie: signetid=<token>:<signature>; Path=/; Max-Age=86400; HttpOnly; SameS
 | GET | `/login` | no | 200 HTML | login page |
 | POST | `/login` | no | 200 JSON or 302 | password sign-in |
 | GET | `/` | cookie | 200 HTML / 302 | who am I page |
-| GET | `/session` | cookie | 200 JSON | inspect session |
+| GET | `/session` | cookie | 200 / 400 / 401 / 403 JSON | inspect session; with `claim` and `in`, check a claim |
 | GET, POST | `/logout` | cookie (optional) | 200 JSON or 303 | sign out |
 | GET | `/register` | no | 200 HTML | registration page |
 | POST | `/register` | no | 200 / 302 / 400 / 403 / 409 / 429 | ask for a registration link, check one, use one, or register at once |
@@ -242,6 +250,37 @@ stored claims are answered with `"claims_refreshed": false`, as when the hook
 fails, and the refusal is logged.
 
 `405` for any method other than GET or HEAD.
+
+**Claim check.** `?claim=<key>&in=<v1>,<v2>,…` asks whether the session's claim
+`<key>` holds one of the values, for a reverse proxy that judges by status code
+alone (section 6.3a). The hook decides what the claims are, at sign-in; the
+proxy's configuration holds the rule; Signet only compares.
+
+- `claim` names a top-level key of `claims`. It matches when its value is a string
+  equal to one of `in`, or an array with a string element equal to one. The
+  comparison is exact and case-sensitive. A missing key, a number, a boolean, an
+  object or `null` does not match.
+- `in` is comma-separated, so a value with a comma in it cannot be named.
+- `200`: the session matches. The body and headers are as above, plus
+  `"allowed": true`. Without a check there is no `allowed` member.
+- `403`: a valid session that does not match. The `Remote-*` headers are set as for
+  `200`, so the proxy's page can name the account. The body names neither the
+  claim's value nor the list, since a proxy may hand it to the visitor:
+
+  ```json
+  {"valid": true, "allowed": false, "error": "claim does not admit this session"}
+  ```
+
+- `401`: no valid session, exactly as without a check.
+- `400`: a malformed check, answered before the cookie is looked at, so a mistyped
+  rule shows on the first visit and admits nobody. The `error` starts
+  `bad claim check:`, and the log has a warning. Malformed means: `claim` without
+  `in` or the reverse; either empty; an empty value in `in` (`basic,,vip`); either
+  given twice; or either in a pair that does not parse (`%zz`, `;`). Refusing a
+  second `claim` or `in` means a visitor's query string, appended by a proxy to
+  its own, cannot choose the check.
+- With `claims=refresh` as well, the refresh runs first, under its limit, and the
+  check uses the claims it leaves.
 
 ### 4.5 `GET|POST /logout`
 
@@ -583,9 +622,9 @@ is configured; `404` otherwise.
 | 200 | success |
 | 302 | login succeeded (form mode), or `/` without a session |
 | 303 | logout without JSON negotiation |
-| 400 | malformed request, missing field, bad/expired PIN, malformed validate body |
+| 400 | malformed request, missing field, bad/expired PIN, malformed validate body, malformed claim check on `/session` |
 | 401 | bad credentials, rate-limited login, invalid/absent session, bad or unknown API key |
-| 403 | recovery disabled, or a CORS preflight from an unlisted origin |
+| 403 | recovery disabled, a CORS preflight from an unlisted origin, a state-changing request from another origin, or a `/session` claim check the session does not pass |
 | 404 | unknown path |
 | 405 | method not allowed on a known path |
 | 429 | too many PIN requests, or validation calls over the client budget |
@@ -662,6 +701,65 @@ reverse_proxy 127.0.0.1:8088 {
 forward-auth, or the login page cannot be reached. With `base_path` they are all under it, so the one
 prefix, passed on whole, is the only route needed (see `examples/web-servers/README.md`).
 
+### 6.3a Reverse proxy: one directory per level
+
+A static members' site has one directory per level (`basic/`, `advanced/`, `vip/`), and the
+claims hook gives each account a `tier`. Each directory asks the claim check of section 4.4
+with every value that may open it, since a level admits the ones above it. 401 goes to sign
+in, 403 shows an upgrade page. The whole samples are `examples/web-servers/caddy/Caddyfile-levels`
+and `nginx/signet-levels.conf`, run by `make test-web-servers`.
+
+Caddy:
+
+```caddyfile
+(level) {
+	forward_auth 127.0.0.1:9090 {
+		uri /session?claim=tier&in={args[0]}
+		@unauthenticated status 401
+		handle_response @unauthenticated {
+			redir * /login?referrer={uri} 302
+		}
+		@forbidden status 403
+		handle_response @forbidden {
+			rewrite * /upgrade.html
+			file_server {
+				status 403
+			}
+		}
+	}
+	file_server
+}
+
+handle /basic/* {
+	import level basic,advanced,vip
+}
+handle /vip/* {
+	import level vip
+}
+```
+
+nginx, one internal location per level:
+
+```nginx
+location /vip/ {
+    auth_request /_level_vip;
+    error_page 401 = @to_login;
+    error_page 403 /upgrade.html;
+}
+location = /_level_vip {
+    internal;
+    proxy_pass http://signet/session?claim=tier&in=vip;
+    proxy_pass_request_body off;
+    proxy_set_header Content-Length "";
+}
+```
+
+Neither proxy sends the visitor's query string with its own `uri` or `proxy_pass`, and Signet
+refuses a repeated `claim` or `in`, so a visitor cannot change the check. Without the upgrade
+page, Caddy hands the 403 body to the browser; it names no claim values. Members often follow a
+link from mail, which `cookie_samesite: strict` leaves without the cookie; `lax` (section 2)
+keeps them signed in.
+
 ### 6.4 Sign-out
 
 ```js
@@ -678,6 +776,7 @@ await fetch('/logout', { method: 'POST', headers: { 'Accept': 'application/json'
 | `cookie_name`, `cookie_domain`, `cookie_max_age` | cookie identity and lifetime |
 | `session_idle_timeout` | seconds without a use before a session ends; 0, the default, never |
 | `cookie_secure` | `Secure` attribute; keep `true` behind TLS |
+| `cookie_samesite` | `SameSite` attribute: `strict` (default) or `lax` (section 2) |
 | `auth_methods.{password,webauthn,email_pin}` | whether a method's endpoints exist (`email_pin` answers 503 when off; `webauthn` also needs `webauthn_rpid` and `webauthn_origins`) |
 | `webauthn_origins` | exact origins allowed for WebAuthn |
 | `login_address_limit`, `login_rate_limit`, `login_rate_window` | whether failed passwords are counted per address, and how many per window |

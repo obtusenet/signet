@@ -34,6 +34,14 @@ JAR="$DIR/cookies"
 USER_ADDR="e2e@example.com"
 PASSWORD="e2e-long-enough-password"
 
+# The claims hook gives every account the tier the claim check is tried on.
+cat > "$DIR/tier-hook.sh" <<'HOOK'
+#!/bin/sh
+read line
+echo '{"type":"claim_response","claims":{"tier":"advanced","groups":["staff","wiki"]}}'
+HOOK
+chmod 755 "$DIR/tier-hook.sh"
+
 cat > "$CONFIG" <<YAML
 listen: "$SOCKET"
 database_path: "$DIR/sessions.db"
@@ -53,6 +61,10 @@ auth_methods:
   totp: "enabled"
 mail:
   program: ""
+claims_hook:
+  enabled: true
+  program: "$DIR/tier-hook.sh"
+  timeout_seconds: 5
 YAML
 
 passed=0
@@ -127,6 +139,29 @@ contains "session names the user" "\"email\":\"$USER_ADDR\"" "$SESSION"
 contains "session names the method" '"method":"password"' "$SESSION"
 contains "JSON login answers JSON" '"success":true' "$(http -H 'Accept: application/json' \
     --data-urlencode "email=$USER_ADDR" --data-urlencode "password=$PASSWORD" http://localhost/login)"
+
+echo "--- claim check on /session"
+CHECK=http://localhost/session
+check "a string claim among the values" 200 "$(code -b "$JAR" "$CHECK?claim=tier&in=basic,advanced,vip")"
+contains "says allowed" '"allowed":true' "$(http -b "$JAR" "$CHECK?claim=tier&in=advanced")"
+check "a string claim not among them" 403 "$(code -b "$JAR" "$CHECK?claim=tier&in=vip")"
+FORBIDDEN="$(http -D - -b "$JAR" "$CHECK?claim=tier&in=vip" | tr -d '\r')"
+contains "403 says allowed false" '"allowed":false' "$FORBIDDEN"
+contains "403 still names the account" "Remote-User: $USER_ADDR" "$FORBIDDEN"
+check "403 names no claim value" 0 "$(printf '%s' "$FORBIDDEN" | grep -c -e advanced -e staff)"
+check "a list claim with a member" 200 "$(code -b "$JAR" "$CHECK?claim=groups&in=wiki")"
+check "a list claim without one" 403 "$(code -b "$JAR" "$CHECK?claim=groups&in=admins")"
+check "exact, case-sensitive" 403 "$(code -b "$JAR" "$CHECK?claim=tier&in=Advanced")"
+check "a missing claim" 403 "$(code -b "$JAR" "$CHECK?claim=role&in=advanced")"
+check "no session" 401 "$(code "$CHECK?claim=tier&in=advanced")"
+check "claim without in" 400 "$(code -b "$JAR" "$CHECK?claim=tier")"
+check "an empty value" 400 "$(code -b "$JAR" "$CHECK?claim=tier&in=advanced,")"
+check "a repeated in" 400 "$(code -b "$JAR" "$CHECK?claim=tier&in=vip&in=advanced")"
+check "malformed, without a session too" 400 "$(code "$CHECK?claim=tier")"
+contains "a malformed check is a warning" "WARN: bad claim check on /session" "$(cat "$LOG")"
+check "HEAD answers alike" 403 "$(code -I -b "$JAR" "$CHECK?claim=tier&in=vip")"
+contains "the cookie is SameSite=Strict by default" "SameSite=Strict" \
+    "$(http -D - -o /dev/null --data-urlencode "email=$USER_ADDR" --data-urlencode "password=$PASSWORD" http://localhost/login)"
 
 echo "--- validation API"
 check "no API key" 401 "$(code -X POST -b "$JAR" http://localhost/api/v1/validate)"

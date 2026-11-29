@@ -5,6 +5,7 @@ package cookie
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -27,5 +28,26 @@ func TestCookieSecureCanBeDisabled(t *testing.T) {
 	cm.Secure = false
 	if c := cm.CreateAuthCookie("token"); c.Secure {
 		t.Error("Secure flag was not cleared for a plain-HTTP deployment")
+	}
+}
+
+// cookie_samesite: lax applies to the session cookie and to the one that
+// clears it, so the browser replaces the cookie it holds.
+func TestCookieSameSiteLax(t *testing.T) {
+	cm := NewCookieManager("signetid", "", 3600, []byte("secret"))
+	if c := cm.ExpiredAuthCookie(); c.SameSite != http.SameSiteStrictMode {
+		t.Errorf("expired cookie SameSite = %v, want Strict by default", c.SameSite)
+	}
+	cm.SameSite = http.SameSiteLaxMode
+	for _, c := range []*http.Cookie{cm.CreateAuthCookie("token"), cm.CreateAuthCookieFor("token", 60), cm.ExpiredAuthCookie()} {
+		if c.SameSite != http.SameSiteLaxMode {
+			t.Errorf("SameSite = %v, want Lax", c.SameSite)
+		}
+		if !c.HttpOnly || !c.Secure {
+			t.Error("lax changed HttpOnly or Secure")
+		}
+		if s := c.String(); !strings.Contains(s, "SameSite=Lax") {
+			t.Errorf("Set-Cookie %q has no SameSite=Lax", s)
+		}
 	}
 }

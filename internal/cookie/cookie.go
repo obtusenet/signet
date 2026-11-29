@@ -23,17 +23,20 @@ type CookieManager struct {
 	// HTTP deployment on a test box needs it off or browsers drop the
 	// cookie.
 	Secure bool
-	Secret []byte
+	// SameSite is http.SameSiteStrictMode unless cookie_samesite is "lax".
+	SameSite http.SameSite
+	Secret   []byte
 }
 
 // NewCookieManager creates a new CookieManager
 func NewCookieManager(name, domain string, maxAge int, secret []byte) *CookieManager {
 	return &CookieManager{
-		Name:   name,
-		Domain: domain,
-		MaxAge: maxAge,
-		Secure: true,
-		Secret: secret,
+		Name:     name,
+		Domain:   domain,
+		MaxAge:   maxAge,
+		Secure:   true,
+		SameSite: http.SameSiteStrictMode,
+		Secret:   secret,
 	}
 }
 
@@ -58,7 +61,7 @@ func (cm *CookieManager) CreateAuthCookieFor(sessionToken string, maxAge int) *h
 		MaxAge:   maxAge,
 		HttpOnly: true,
 		Secure:   cm.Secure,
-		SameSite: http.SameSiteStrictMode,
+		SameSite: cm.SameSite,
 	}
 }
 
@@ -72,7 +75,7 @@ func (cm *CookieManager) ExpiredAuthCookie() *http.Cookie {
 		MaxAge:   -1,
 		HttpOnly: true,
 		Secure:   cm.Secure,
-		SameSite: http.SameSiteStrictMode,
+		SameSite: cm.SameSite,
 	}
 }
 

@@ -84,6 +84,8 @@ The box targets build and test on real OpenBSD and FreeBSD machines over ssh. Th
 need `TESTBOX` or `FBSDBOX` as `user@host`, given on the command line or in
 `local.mk`, which is not tracked:
 - `build-package`, `deploy-package`, `test-web-servers`, `vuln-box` (`TESTBOX`);
+- `test-web-servers-tree` (`TESTBOX`): the same samples against this tree, built
+  on the box, without installing a package;
 - `vuln-host HOST=user@host`, for any machine's installed binary;
 - `freebsd-package`, `test-freebsd` (`FBSDBOX`).
 
@@ -122,8 +124,13 @@ need `TESTBOX` or `FBSDBOX` as `user@host`, given on the command line or in
 - **Failures:** each JSON endpoint answers with a status code that describes the
   failure and a JSON body. `POST /login` gives a plain form a 302, and
   `Accept: application/json` gets JSON. Never mix the two.
-- **Session cookie:** `HttpOnly`, `SameSite=Strict`, and `Secure` unless
-  `cookie_secure: false`. Its token is random, and stored only as a hash.
+- **Session cookie:** `HttpOnly`, `SameSite=Strict` unless `cookie_samesite: lax`,
+  and `Secure` unless `cookie_secure: false`. Its token is random, and stored only
+  as a hash. No `GET` changes state beyond `/logout` and `?claims=refresh`, which
+  is what makes `lax` safe.
+- **Claim check on `/session`:** 403 for a valid session that does not match,
+  with a body that names no claim values; 400 for a malformed check, before the
+  cookie is read, and for a repeated `claim` or `in`.
 - **Account policy:** every sign-in method asks `auth.AccountPolicy`, and honours
   `claims_hook.on_failure`.
 - **TOTP** is a second step after a password or a PIN, and a security key signs in

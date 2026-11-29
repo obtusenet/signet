@@ -3,7 +3,7 @@
 .\" SPDX-License-Identifier: MIT
 .\" $OpenBSD$
 .\"
-.Dd $Mdocdate: November 5 2026 $
+.Dd $Mdocdate: November 29 2026 $
 .Dt SIGNET-HOOKS 5
 .Os
 .Sh NAME
@@ -19,6 +19,16 @@ and
 .Li POST /api/v1/validate ,
 as described in
 .Xr signet-api 7 .
+A reverse proxy can also ask
+.Li GET /session?claim=key&in=v1,v2
+whether a top-level key of the stored claims holds one of the values, so a
+string claim such as
+.Li {"tier":"advanced"}
+or a list such as
+.Li {"groups":["staff"]}
+can decide which directories a session opens.
+The hook decides what the claims are; the comparison is signet's, and the hook
+is not run for it.
 .Pp
 The hook is configured with the
 .Li claims_hook
@@ -38,7 +48,7 @@ created;
 .It
 for
 .Li GET /session?claims=refresh ,
-with the token of the existing session.
+for the account of the existing session.
 A RADIUS account's request then carries the reply stored at sign-in:
 Signet cannot ask the server again without the password.
 .El

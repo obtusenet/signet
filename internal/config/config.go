@@ -35,20 +35,24 @@ type Config struct {
 	CookieMaxAge int    `yaml:"cookie_max_age"`
 	// SessionIdleTimeout ends a session after this many seconds without a
 	// request that reads it; 0, the default, never does.
-	SessionIdleTimeout int    `yaml:"session_idle_timeout"`
-	CookieSecure       bool   `yaml:"cookie_secure"`
-	CookieSecret       string `yaml:"cookie_secret"`
-	DatabasePath       string `yaml:"database_path"`
-	CSVPath            string `yaml:"csv_path"`
-	PasswordHashAlg    string `yaml:"password_hash_algorithm"`
-	BcryptCost         int    `yaml:"bcrypt_cost"`
-	Argon2idTime       uint32 `yaml:"argon2id_time"`
-	Argon2idMemory     uint32 `yaml:"argon2id_memory"`
-	Argon2idParallel   uint8  `yaml:"argon2id_parallelism"`
-	Argon2idSaltLen    uint32 `yaml:"argon2id_salt_length"`
-	Argon2idKeyLen     uint32 `yaml:"argon2id_key_length"`
-	SelfRegistration   string `yaml:"self_registration"`
-	ApprovalRequired   string `yaml:"self_registration_approval"`
+	SessionIdleTimeout int  `yaml:"session_idle_timeout"`
+	CookieSecure       bool `yaml:"cookie_secure"`
+	// CookieSameSite is the cookie's SameSite attribute: "strict" (the
+	// default) or "lax", which also sends it on top-level navigations from
+	// another site, such as a link in mail.
+	CookieSameSite   string `yaml:"cookie_samesite"`
+	CookieSecret     string `yaml:"cookie_secret"`
+	DatabasePath     string `yaml:"database_path"`
+	CSVPath          string `yaml:"csv_path"`
+	PasswordHashAlg  string `yaml:"password_hash_algorithm"`
+	BcryptCost       int    `yaml:"bcrypt_cost"`
+	Argon2idTime     uint32 `yaml:"argon2id_time"`
+	Argon2idMemory   uint32 `yaml:"argon2id_memory"`
+	Argon2idParallel uint8  `yaml:"argon2id_parallelism"`
+	Argon2idSaltLen  uint32 `yaml:"argon2id_salt_length"`
+	Argon2idKeyLen   uint32 `yaml:"argon2id_key_length"`
+	SelfRegistration string `yaml:"self_registration"`
+	ApprovalRequired string `yaml:"self_registration_approval"`
 	// EmailVerification is how self-registration proves the address: "required"
 	// creates the account only from a link in mail, "disabled" at once.
 	EmailVerification string `yaml:"email_verification"`
@@ -215,6 +219,7 @@ func DefaultConfig() *Config {
 		CookieDomain:             "",
 		CookieMaxAge:             86400,
 		CookieSecure:             true,
+		CookieSameSite:           "strict",
 		DatabasePath:             "/var/lib/signet/sessions.db",
 		CSVPath:                  "/var/lib/signet/users.csv",
 		PasswordHashAlg:          "argon2id",
@@ -496,6 +501,9 @@ func Validate(cfg *Config) error {
 	}
 	if cfg.EmailVerification != "required" && cfg.EmailVerification != "disabled" {
 		return fmt.Errorf("email_verification must be 'required' or 'disabled'")
+	}
+	if cfg.CookieSameSite != "strict" && cfg.CookieSameSite != "lax" {
+		return fmt.Errorf("cookie_samesite must be 'strict' or 'lax'")
 	}
 	if cfg.MultiDevice != "enabled" && cfg.MultiDevice != "disabled" {
 		return fmt.Errorf("multi_device must be 'enabled' or 'disabled'")

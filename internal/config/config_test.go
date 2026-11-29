@@ -529,3 +529,32 @@ func TestSessionIdleTimeoutAndRadiusCeilings(t *testing.T) {
 		}
 	}
 }
+
+// cookie_samesite takes strict (the default) or lax, and nothing else: none
+// would need third-party contexts, which Signet has no use for.
+func TestCookieSameSite(t *testing.T) {
+	load := func(t *testing.T, content string) (*Config, error) {
+		t.Helper()
+		f, err := os.CreateTemp("", "signet-samesite-*.yaml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.Remove(f.Name()) })
+		f.WriteString(content)
+		f.Close()
+		return LoadConfig(f.Name())
+	}
+	cfg, err := load(t, "listen: \":8080\"\n")
+	if err != nil || cfg.CookieSameSite != "strict" {
+		t.Fatalf("default: %v, %v; want strict", cfg, err)
+	}
+	cfg, err = load(t, "cookie_samesite: lax\n")
+	if err != nil || cfg.CookieSameSite != "lax" {
+		t.Fatalf("lax: %v; want lax", err)
+	}
+	for _, bad := range []string{"none", "Lax", "\"\""} {
+		if _, err := load(t, "cookie_samesite: "+bad+"\n"); err == nil {
+			t.Errorf("cookie_samesite: %s loaded, want an error", bad)
+		}
+	}
+}

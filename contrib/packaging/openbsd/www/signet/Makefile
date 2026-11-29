@@ -135,9 +135,11 @@ post-install:
 		${PREFIX}/share/examples/signet/web-servers/
 	${INSTALL_DATA} ${WRKSRC}/examples/web-servers/caddy/Caddyfile-port \
 		${WRKSRC}/examples/web-servers/caddy/Caddyfile-socket \
+		${WRKSRC}/examples/web-servers/caddy/Caddyfile-levels \
 		${PREFIX}/share/examples/signet/web-servers/caddy/
 	${INSTALL_DATA} ${WRKSRC}/examples/web-servers/nginx/signet-port.conf \
 		${WRKSRC}/examples/web-servers/nginx/signet-fcgi.conf \
+		${WRKSRC}/examples/web-servers/nginx/signet-levels.conf \
 		${PREFIX}/share/examples/signet/web-servers/nginx/
 	${INSTALL_DATA} ${WRKSRC}/examples/web-servers/openbsd-httpd/signet-port.conf \
 		${WRKSRC}/examples/web-servers/openbsd-httpd/signet-fcgi.conf \

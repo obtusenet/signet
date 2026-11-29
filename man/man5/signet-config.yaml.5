@@ -3,7 +3,7 @@
 .\" SPDX-License-Identifier: MIT
 .\" $OpenBSD$
 .\"
-.Dd $Mdocdate: November 5 2026 $
+.Dd $Mdocdate: November 29 2026 $
 .Dt SIGNET-CONFIG.YAML 5
 .Os
 .Sh NAME
@@ -904,6 +904,35 @@ attribute.
 Set it to false only for plain-HTTP test deployments; otherwise browsers drop
 the cookie.
 Default: true.
+.It Li cookie_samesite
+The cookie's
+.Dq SameSite
+attribute:
+.Dq strict
+or
+.Dq lax .
+With
+.Dq strict
+a browser following a link from another site, such as a link in mail, arrives
+without the cookie, and a forward-auth proxy sends a person who is signed in to
+sign in again.
+.Dq lax
+also sends it on such top-level
+.Cm GET
+navigations, and on nothing else from another site.
+Every request that changes state is a
+.Cm POST
+or
+.Cm DELETE ,
+which signet refuses from another origin either way.
+Each instance has its own cookie, so a members' site can use
+.Dq lax
+while an editors' instance keeps
+.Dq strict .
+.Dq none
+is not offered.
+Default:
+.Dq strict .
 .It Li cookie_secret
 Key that signs session cookies, at least 32 characters.
 Required by

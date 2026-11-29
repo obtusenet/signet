@@ -30,11 +30,13 @@ share/examples/signet/install-web.sh
 share/examples/signet/web-servers/
 share/examples/signet/web-servers/README.md
 share/examples/signet/web-servers/caddy/
+share/examples/signet/web-servers/caddy/Caddyfile-levels
 share/examples/signet/web-servers/caddy/Caddyfile-port
 share/examples/signet/web-servers/caddy/Caddyfile-socket
 share/examples/signet/web-servers/nginx/
 share/examples/signet/web-servers/nginx/signet-port.conf
 share/examples/signet/web-servers/nginx/signet-fcgi.conf
+share/examples/signet/web-servers/nginx/signet-levels.conf
 share/examples/signet/web-servers/openbsd-httpd/
 share/examples/signet/web-servers/openbsd-httpd/signet-port.conf
 share/examples/signet/web-servers/openbsd-httpd/signet-fcgi.conf

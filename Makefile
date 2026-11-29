@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Obtuse Networking LLC
 # SPDX-License-Identifier: MIT
 
-.PHONY: vuln vuln-box vuln-host vuln-current build-current test-go-current all build test regress test-go test-js test-hooks test-license test-configs test-sbom sbom configs test-unit test-e2e test-web-servers clean run \
+.PHONY: vuln vuln-box vuln-host vuln-current build-current test-go-current all build test regress test-go test-js test-hooks test-license test-configs test-sbom sbom configs test-unit test-e2e test-web-servers test-web-servers-tree clean run \
 	fmt vet lint install distfile man install-man \
 	build-package deploy-package box check-dist release docker-image test-docker test-radius test-web test-linux deb test-deb freebsd-package test-freebsd
 
@@ -163,6 +163,19 @@ test-web-servers:
 	$(call need,TESTBOX)
 	tar -czf - examples/web-servers tests/web_servers_test.sh | ssh $(TESTBOX) \
 		'd=$$(mktemp -d) && tar -xzf - -C $$d && sh $$d/tests/web_servers_test.sh $$d/examples/web-servers; rc=$$?; rm -rf $$d; exit $$rc'
+
+# test-web-servers against this tree, built on the box in /tmp/signet-tree
+# (_signet and _caddy must reach it), so an unreleased change is tested without
+# a distfile or an installed package.  The package and its services are left
+# alone.  Each run unpacks over the last.
+test-web-servers-tree:
+	$(call need,TESTBOX)
+	{ git ls-files; git ls-files --others --exclude-standard; } | grep -v -e '^dist/' -e '^build/' | \
+		sort -u | tar -czf - -T - | ssh $(TESTBOX) \
+		'd=/tmp/signet-tree && mkdir -p $$d && tar -xzf - -C $$d && \
+		(cd $$d && GOFLAGS=-mod=vendor GOPROXY=off go build -o build/signet ./cmd/signet) && \
+		chmod -R a+rX $$d && \
+		SIGNET_BIN=$$d/build/signet SIGNET_WEB=$$d/web sh $$d/tests/web_servers_test.sh $$d/examples/web-servers'
 
 test-e2e: all
 	./tests/e2e_test.sh $(BUILD_DIR)/$(BINARY_NAME)

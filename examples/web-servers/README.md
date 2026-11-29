@@ -16,6 +16,17 @@ two variants, matching signet's `listen` field:
 | `nginx/signet-fcgi.conf` | nginx | FastCGI over unix socket | no port for signet; `REMOTE_ADDR` comes from the protocol |
 | `openbsd-httpd/signet-port.conf` | httpd(8) | signet on its own TCP port | httpd-only box without FastCGI mount |
 | `openbsd-httpd/signet-fcgi.conf` | httpd(8) | **FastCGI over unix socket** | httpd has NO reverse proxy — FastCGI is how signet gets the SAME ORIGIN on an httpd-only box |
+| `caddy/Caddyfile-levels` | Caddy v2 | TCP proxy | a static members' site, one directory per membership level |
+| `nginx/signet-levels.conf` | nginx | TCP proxy | the same with `auth_request` |
+
+The two `-levels` samples gate each directory on the session's claim `tier`
+with `GET /session?claim=tier&in=…` (signet-api(7)): 200 serves the file, 401
+goes to sign in, 403 shows `/upgrade.html` with status 403. A level admits the
+levels above it, so each directory lists every value that opens it. The claims
+hook gives each account its `tier` at sign-in. OpenBSD httpd has no
+`auth_request`, so it cannot do this. Members often arrive by a link in mail,
+which the default `cookie_samesite: strict` leaves without the cookie; `lax`
+keeps them signed in.
 
 Every example mounts signet's auth URIs (`/login /logout /session /recover /register /account`,
 `/webauthn/*`, `/email-pin/*`, `/avatar/*`, `/static/js/webauthn.js`) on the same origin

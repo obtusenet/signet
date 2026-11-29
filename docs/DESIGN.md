@@ -54,19 +54,30 @@ listens, and `protocol` says how.
     key unreadable.
   - API keys are stored as SHA-256 hashes and shown once.
 
-A RADIUS backend for accounts is planned and not built.
+Accounts that `users.csv` does not have can be checked by RADIUS servers (below).
 
 ## Sessions and the cookie
 
 - A session is a random 32-byte token, in a cookie that carries it with a signature,
   the SHA-256 of `cookie_secret` and the token (not an HMAC: the token must also
   be in the session store, so the signature is a first filter). The cookie is `HttpOnly`, `SameSite=Strict` and `Secure` by default.
+  `cookie_samesite: lax` keeps it on a link followed from another site, such as one in
+  mail, for a members' site behind forward-auth. Every request that changes state is a
+  POST or DELETE, refused from another origin either way.
 - `GET /session` answers with the account, the sign-in method, the times and the
   claims, and sets `Remote-User`, `Remote-Email` and `Remote-Avatar`. That makes it
   a forward-auth endpoint for Caddy, nginx and httpd.
 - `POST /api/v1/validate` does the same for a backend that holds the cookie, with
   an API key per application and CORS limited to that application's origins.
 - `?claims=refresh` runs the claims hook again for a session.
+- `?claim=<key>&in=<v1>,<v2>` lets a proxy that judges by status code alone gate a
+  directory on a claim: 200 when the session's claim is one of the values (a string,
+  or an element of a list), 403 when it is not, 401 without a session, and 400 for a
+  malformed check, before the cookie is read. The hook decides what the claims are at
+  sign-in, and the proxy's configuration holds the rule; Signet only compares.
+  Repeating `claim` or `in` is refused, so a visitor's query string appended by a
+  proxy cannot choose the check. Mapping paths to levels in Signet's own config was
+  refused: it would put the site's policy in Signet.
 - A session lasts `cookie_max_age` from sign-in, and with `session_idle_timeout`
   ends sooner when nothing reads it. A use is written at most once a minute, so a
   busy session costs few writes, and the limit is kept to within that.

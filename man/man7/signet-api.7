@@ -3,7 +3,7 @@
 .\" SPDX-License-Identifier: MIT
 .\" $OpenBSD$
 .\"
-.Dd $Mdocdate: November 5 2026 $
+.Dd $Mdocdate: November 29 2026 $
 .Dt SIGNET-API 7
 .Os
 .Sh NAME
@@ -144,6 +144,21 @@ A successful sign-in creates a row in the session store and sets a cookie:
 Set-Cookie: signetid=<token>:<signature>; Path=/; Max-Age=86400;
     HttpOnly; SameSite=Strict[; Secure]
 .Ed
+.Pp
+.Li SameSite
+is
+.Li Lax
+with
+.Li cookie_samesite: lax ,
+so that a browser following a link from another site, such as one in mail,
+sends the cookie on that top-level
+.Cm GET .
+It sends it on nothing else from another site.
+Every request that changes state is a
+.Cm POST
+or
+.Cm DELETE ,
+which is refused from another origin either way.
 .Pp
 The value is a random token, 32 bytes as 64 hex characters, and a signature:
 the SHA-256 of
@@ -319,6 +334,52 @@ header has the same value.
 .Li {"valid":false,"error":"..."}
 for an absent, expired or forged cookie.
 .El
+.Pp
+.Cm ?claim=key&in=v1,v2
+asks whether the session's claim
+.Ar key
+holds one of the values, for a reverse proxy that judges by status code alone.
+The claim matches when it is a top-level string equal to one of the values,
+or an array with a string element equal to one; the comparison is exact and
+case-sensitive.
+A missing key, a number, a boolean, an object or
+.Li null
+does not match.
+A value containing a comma cannot be named.
+.Bl -tag -width Ds -compact
+.It Sy 200
+as above, with
+.Li "allowed":true .
+.It Sy 403
+.Li {"valid":true,"allowed":false,"error":"claim does not admit this session"}
+for a valid session that does not match, with the
+.Ev Remote-*
+headers of a
+.Sy 200 .
+The body names neither the claim's value nor the list, since a proxy may show
+it to the visitor.
+.It Sy 401
+no valid session, as without a check.
+.It Sy 400
+a malformed check, answered before the cookie is read, and logged as a
+warning:
+.Li claim
+without
+.Li in
+or the reverse, either one empty or given twice, an empty value in
+.Li in ,
+or either one in a pair that does not parse.
+Refusing a second
+.Li claim
+or
+.Li in
+keeps a visitor's query string, appended by a proxy to its own, from choosing
+the check.
+.El
+.Pp
+With
+.Cm claims=refresh
+as well, the refresh runs first and the check uses its claims.
 .Pp
 .Cm ?claims=refresh
 re-runs the external claims hook, stores its answer and returns it with
@@ -884,6 +945,19 @@ Inspect the session:
 .Bd -literal -offset indent
 $ curl -b jar http://127.0.0.1:8080/session
 {"valid":true,"user":"a@example.com","method":"password",...}
+.Ed
+.Pp
+Ask whether the session's
+.Li tier
+is
+.Li advanced
+or
+.Li vip ,
+as a forward-auth proxy does:
+.Bd -literal -offset indent
+$ curl -b jar -o /dev/null -w '%{http_code}\en' \e
+    'http://127.0.0.1:8080/session?claim=tier&in=advanced,vip'
+403
 .Ed
 .Pp
 Sign out:

@@ -177,6 +177,7 @@ including a key it does not know, so a misspelt setting cannot go unnoticed.
 | `cookie_max_age` | `86400` | Session lifetime |
 | `session_idle_timeout` | `0` | Seconds without a use before a session ends; 0 never |
 | `cookie_secure` | `true` | Set `false` only for plain-HTTP testing |
+| `cookie_samesite` | `strict` | `lax` keeps the cookie on a link followed from another site, such as one in mail |
 
 ### Storage
 

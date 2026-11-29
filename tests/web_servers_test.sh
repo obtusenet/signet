@@ -10,6 +10,9 @@
 # mail goes to the log (mail.program: ""), so no message can leave.
 #
 # Usage: tests/web_servers_test.sh <examples/web-servers>     (needs doas)
+#
+# SIGNET_BIN and SIGNET_WEB run another build than the package's, with its web
+# files (make test-web-servers-tree).
 
 SAMPLES="$(cd "${1:?usage: web_servers_test.sh <examples/web-servers>}" && pwd)"
 
@@ -20,12 +23,14 @@ APP_PORT=18081
 SOCKDIR=/var/www/run/signet     # what the FastCGI samples name
 CADDY_SOCK=/var/www/signet/signet.sock
 SITE_ROOT=/var/www/htdocs/site
+MEMBERS_ROOT=/var/www/htdocs/members   # the *-levels samples' members' site
 EGRESS="$(ifconfig egress | awk '$1 == "inet" { print $2; exit }')"
 USER_ADDR=sample@example.com
 PASSWORD=sample-long-enough-password
-WEB=/usr/local/share/examples/signet/web
+SIGNET_BIN="${SIGNET_BIN:-/usr/local/bin/signet}"
+WEB="${SIGNET_WEB:-/usr/local/share/examples/signet/web}"
 
-for path in "$SOCKDIR" "$SITE_ROOT" "$CADDY_SOCK"; do
+for path in "$SOCKDIR" "$SITE_ROOT" "$MEMBERS_ROOT" "$CADDY_SOCK"; do
     if [ -e "$path" ]; then
         echo "$path already exists; refusing to run over it" >&2
         exit 2
@@ -56,7 +61,7 @@ stop_all() {
 }
 cleanup() {
     stop_all
-    doas rm -rf "$W" "$SOCKDIR" "$SITE_ROOT"
+    doas rm -rf "$W" "$SOCKDIR" "$SITE_ROOT" "$MEMBERS_ROOT"
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM
@@ -142,9 +147,9 @@ YAML
     as_signet="doas su -s /bin/sh _signet -c"
 # A 32-pixel greyscale PNG for the avatar checks.
 AVATAR_PNG="iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAAAAABWESUoAAABN0lEQVR42mWSEZOGAABEF8MwDMMwDMMwDMMwDD8MwzAMwzAMwzAMw5u9mb2Z2+8X7L59CwRhFCdplhdlVTdt13+GcZqXdduP87qfFwGiMImztMirsqm79tOPwzyty76dx329D8IIQZrFSVnlRdvVzTD2n2Wd5uPc9ue9bkRhgCxN4qos8q5t6nH49OsyT+exb+9zX2A+ezCfPZjPHsxnDzCfPZjPHsxnD+azB5jPHsxnD+azB/PZ4zefPZjPHsxnD+azB8SvPcSvPSB+7SF+7QHxaw/xaw+IX3uIX3tA/NpD/NoD4tce4tceEL/2EL/2+OPXHuLXHvj2//8fcP/+D7h//wfcv/8D7t//Affv/4D793/A/fs/4P79H3D//g+4f/8H3L//A+7f/wH37/+A+/d/fPn3f/wAQBHwEBpnj3gAAAAASUVORK5CYII="
-    $as_signet "/usr/local/bin/signet user-add -config $W/config.yaml $USER_ADDR '$PASSWORD'" > /dev/null 2>&1 \
+    $as_signet "$SIGNET_BIN user-add -config $W/config.yaml $USER_ADDR '$PASSWORD'" > /dev/null 2>&1 \
         || { echo "user-add failed" >&2; exit 2; }
-    $as_signet "echo \$\$ > $PIDS/signet; exec /usr/local/bin/signet serve -config $W/config.yaml > $DATA/log 2>&1" &
+    $as_signet "echo \$\$ > $PIDS/signet; exec $SIGNET_BIN serve -config $W/config.yaml > $DATA/log 2>&1" &
     sleep 1
 }
 signet_log() { doas cat "$DATA/log"; }
@@ -185,7 +190,9 @@ adapt() {
         -e "s/listen 80;/listen $FRONT;/" \
         -e "s/egress port 8080/egress port $FRONT2/" \
         -e "s/egress port 80\$/egress port $FRONT/" \
-        -e "s#^http://app.example.com#http://app.example.com:$FRONT#" "$1"
+        -e "s#^http://app.example.com#http://app.example.com:$FRONT#" \
+        -e "s#^http://members.example.com#http://members.example.com:$FRONT#" \
+        -e "s#/var/www/members#$MEMBERS_ROOT#" "$1"
 }
 
 start_caddy() { # sample
@@ -197,7 +204,7 @@ start_caddy() { # sample
     out="$($as_caddy "env $env_caddy /usr/local/bin/caddy validate --adapter caddyfile --config $W/Caddyfile" 2>&1)"
     case "$out" in *"Valid configuration"*) ok "caddy validates it" ;; *) bad "caddy validate: $out"; return 1 ;; esac
     $as_caddy "echo \$\$ > $PIDS/caddy; exec env $env_caddy /usr/local/bin/caddy run --adapter caddyfile --config $W/Caddyfile > $W/caddy/log 2>&1" &
-    wait_for "$EGRESS:$FRONT" || { bad "caddy did not start"; return 1; }
+    wait_for "$EGRESS:$FRONT" || { bad "caddy did not start: $(tail -3 "$W/caddy/log" | tr '\n' ' ')"; return 1; }
 }
 
 start_nginx() { # adapted-config-file, flags
@@ -343,7 +350,78 @@ fail_closed() { # after the session checks: with signet down the app is shut
     lacks "with signet down the app stays shut" "APP " "$(web -b "$JAR" "$BASE/page")"
 }
 
-section() { echo; echo "=== $1"; stop_all; doas rm -rf "$SOCKDIR"; }
+# --- the *-levels samples: one directory per membership level ----------------
+# The hook gives the account "tier": "advanced", which opens basic/ and
+# advanced/ but not vip/.
+members_site() {
+    doas rm -rf "$MEMBERS_ROOT"
+    doas install -d -o root -g daemon -m 755 "$MEMBERS_ROOT"
+    for d in basic advanced vip; do
+        doas install -d -o root -g daemon -m 755 "$MEMBERS_ROOT/$d"
+        doas sh -c "echo MEMBERS-$d > $MEMBERS_ROOT/$d/page.html"
+    done
+    doas sh -c "echo MEMBERS-INDEX > $MEMBERS_ROOT/index.html; echo MEMBERS-UPGRADE > $MEMBERS_ROOT/upgrade.html"
+    doas chmod -R a+rX "$MEMBERS_ROOT"
+    cat > "$W/tier-hook.sh" <<'HOOK'
+#!/bin/sh
+read line
+echo '{"type":"claim_response","claims":{"tier":"advanced"}}'
+HOOK
+    chmod 755 "$W/tier-hook.sh"
+}
+levels_config="claims_hook:
+  enabled: true
+  program: \"$W/tier-hook.sh\"
+  timeout_seconds: 5
+cookie_samesite: \"lax\"
+trusted_proxies: [\"127.0.0.1\", \"::1\"]"
+
+levels() {
+    JAR="$W/jar"; rm -f "$JAR"
+    contains "the public page is open" MEMBERS-INDEX "$(web "$BASE/")"
+    contains "the upgrade page is open" MEMBERS-UPGRADE "$(web "$BASE/upgrade.html")"
+    check "anonymous, a level sends to sign in" 302 "$(code "$BASE/basic/page.html")"
+    contains "to the login page, coming back" "/login?referrer=" "$(location "$BASE/basic/page.html")"
+    lacks "the anonymous visitor never sees a level" MEMBERS-basic "$(web "$BASE/basic/page.html")"
+    signin="$(web -D - -o /dev/null -c "$JAR" -H "Origin: $BASE" \
+        --data-urlencode "email=$USER_ADDR" --data-urlencode "password=$PASSWORD" "$BASE/login" | tr -d '\r')"
+    contains "sign in" "302" "$(echo "$signin" | head -1)"
+    contains "cookie_samesite: lax reaches the cookie" "SameSite=Lax" "$signin"
+    contains "the session carries the hook's tier" '"tier":"advanced"' "$(web -b "$JAR" "$BASE/session")"
+    check "advanced opens basic/" 200 "$(code -b "$JAR" "$BASE/basic/page.html")"
+    contains "basic/ is served" MEMBERS-basic "$(web -b "$JAR" "$BASE/basic/page.html")"
+    check "advanced opens advanced/" 200 "$(code -b "$JAR" "$BASE/advanced/page.html")"
+    check "advanced is refused vip/" 403 "$(code -b "$JAR" "$BASE/vip/page.html")"
+    vip="$(web -b "$JAR" "$BASE/vip/page.html")"
+    contains "the refusal shows the upgrade page" MEMBERS-UPGRADE "$vip"
+    lacks "and not the page" MEMBERS-vip "$vip"
+    lacks "nor signet's reply" '"allowed"' "$vip"
+    check "the visitor's query cannot choose the check" 403 \
+        "$(code -b "$JAR" "$BASE/vip/page.html?claim=tier&in=advanced")"
+    check "nor break it" 403 "$(code -b "$JAR" "$BASE/vip/page.html?in=advanced")"
+    check "/session answers a check through the web server" 403 "$(code -b "$JAR" "$BASE/session?claim=tier&in=vip")"
+    check "a malformed check is 400" 400 "$(code -b "$JAR" "$BASE/session?claim=tier")"
+    check "a forged cookie is sent to sign in" 302 "$(code -H 'Cookie: signetid=forged:forged' "$BASE/vip/page.html")"
+    check "logout" 303 "$(code -b "$JAR" -c "$JAR" "$BASE/logout")"
+    check "after logout a level sends to sign in" 302 "$(code -b "$JAR" "$BASE/basic/page.html")"
+    code -b "$JAR" -c "$JAR" -H "Origin: $BASE" --data-urlencode "email=$USER_ADDR" \
+        --data-urlencode "password=$PASSWORD" "$BASE/login" > /dev/null
+    doas kill "$(cat "$PIDS/signet")" 2>/dev/null
+    rm -f "$PIDS/signet" 2>/dev/null || doas rm -f "$PIDS/signet"
+    sleep 1
+    lacks "with signet down the levels stay shut" MEMBERS-basic "$(web -b "$JAR" "$BASE/basic/page.html")"
+}
+
+# A server that was told to stop may still hold the ports for a moment.
+wait_ports_free() {
+    i=0
+    while netstat -an -f inet | awk '$NF == "LISTEN" { print $4 }' | grep -q -e "\.$FRONT\$" -e "\.$FRONT2\$"; do
+        i=$((i + 1))
+        [ $i -ge 50 ] && { echo "the front ports are still in use" >&2; return 1; }
+        sleep 0.2
+    done
+}
+section() { echo; echo "=== $1"; stop_all; wait_ports_free; doas rm -rf "$SOCKDIR"; }
 http_config="listen: \":$SIGNET_PORT\""
 fcgi_config="listen: \"$SOCKDIR/fcgi.sock\"
 protocol: \"fastcgi\""
@@ -409,6 +487,25 @@ if start_nginx "$W/sample.conf" ""; then
     logout_checks
     code -b "$JAR" -c "$JAR" --data-urlencode "email=$USER_ADDR" --data-urlencode "password=$PASSWORD" "$BASE/login" > /dev/null
     fail_closed
+fi
+
+HOST=members.example.com
+BASE="http://$HOST:$FRONT"
+
+section "caddy/Caddyfile-levels"
+members_site
+start_signet "$http_config" "$levels_config"
+if start_caddy "$SAMPLES/caddy/Caddyfile-levels"; then
+    levels
+fi
+
+section "nginx/signet-levels.conf, nginx not chrooted (nginx -u), as its comment says"
+members_site
+start_signet "$http_config" "$levels_config"
+adapt "$SAMPLES/nginx/signet-levels.conf" > "$W/sample.conf"
+if start_nginx "$W/sample.conf" "-u"; then
+    levels
+    check "the level subrequests are internal" 404 "$(code "$BASE/_level_vip")"
 fi
 
 HOST=site.example.com

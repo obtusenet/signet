@@ -154,6 +154,9 @@ func New(cfg *config.Config, logger *logging.Logger, dbStore *db.DB, backend *cs
 		secret,
 	)
 	s.cookieMgr.Secure = cfg.CookieSecure
+	if cfg.CookieSameSite == "lax" {
+		s.cookieMgr.SameSite = http.SameSiteLaxMode
+	}
 
 	// Initialize session store
 	s.sessionStore = session.NewStore(dbStore.DB())
@@ -1222,6 +1225,10 @@ func (s *Server) clearSessionCookie(w http.ResponseWriter) {
 //
 //	{"valid":false,"error":"session not found"}
 //
+// With ?claim=<key>&in=<v1>,<v2> a reverse proxy asks whether the session's
+// claim holds one of the values: 200 with "allowed":true when it does, 403 when
+// it does not, and 400 for a malformed check (see parseClaimCheck).
+//
 // With ?claims=refresh and an external hook configured, the hook is re-run,
 // the session row is updated and the fresh claims are returned.  Each run starts
 // a program, so runs are limited per account (claims_hook.refresh_rate_limit);
@@ -1234,6 +1241,19 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
+
+	// A malformed check is the proxy's mistake, so it is answered before the
+	// session is looked at: it shows on the first visit, signed in or not.
+	check, cerr := parseClaimCheck(r.URL.RawQuery)
+	if cerr != nil {
+		s.logger.Warn(fmt.Sprintf("bad claim check on /session: %v", cerr))
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"valid": false,
+			"error": "bad claim check: " + cerr.Error(),
+		})
+		return
+	}
 
 	token, err := s.cookieMgr.ValidateAuthCookie(r)
 	if err != nil {
@@ -1277,7 +1297,20 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Remote-Avatar", picture.(string))
 	}
 
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	// A session the check does not admit: 403, with the same headers so the
+	// proxy's page can name the account, and a body that names neither the
+	// claim's value nor the list, since a proxy may show it to the visitor.
+	if check != nil && !check.admits(claimsObject(sess.Claims)) {
+		w.WriteHeader(http.StatusForbidden)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"valid":   true,
+			"allowed": false,
+			"error":   "claim does not admit this session",
+		})
+		return
+	}
+
+	body := map[string]interface{}{
 		"valid":            true,
 		"avatar":           picture,
 		"user":             sess.UserEmail,
@@ -1287,7 +1320,11 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		"expires_at":       sess.ExpiresAt.UTC().Format(time.RFC3339),
 		"claims":           claimsObject(sess.Claims),
 		"claims_refreshed": refreshed,
-	})
+	}
+	if check != nil {
+		body["allowed"] = true
+	}
+	json.NewEncoder(w).Encode(body)
 }
 
 // writeSessionInvalid answers 401 with the standard invalid-session body.

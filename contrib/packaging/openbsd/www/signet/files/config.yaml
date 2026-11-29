@@ -20,6 +20,9 @@ cookie_max_age: 86400      # seconds (24 hours)
 # (GET /session, /api/v1/validate, /account).  0 never does.
 session_idle_timeout: 0
 cookie_secure: true        # false only for plain-HTTP testing
+# SameSite: "strict", or "lax" to keep the cookie on a link followed from
+# another site, such as one in mail (a members' site behind forward-auth).
+cookie_samesite: "strict"
 # Signs session cookies.  Required by `signet serve`, at least 32 characters:
 #   openssl rand -hex 32
 # Every instance sharing this database must use the same value; changing it
