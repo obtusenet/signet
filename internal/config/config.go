@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/mail"
 	"net/url"
 	"os"
 	"strconv"
@@ -160,6 +161,9 @@ type MailConfig struct {
 	// FromAddress is the sender's address; empty leaves it to the mail system.
 	FromAddress string `yaml:"from_address"`
 	FromName    string `yaml:"from_name"`
+	// BounceAddress is the envelope sender, which receives bounces; empty uses
+	// FromAddress.  It lets From: be an address nobody reads.
+	BounceAddress string `yaml:"bounce_address"`
 }
 
 // RadiusConfig is the RADIUS client: the servers to ask, in order, about
@@ -409,6 +413,20 @@ func (c *Config) SecondFactorAllows(method string) bool {
 
 // validateSecondFactor checks second_factor and its methods.  Each method listed
 // must be on in auth_methods, since the same code does the work.
+// bareAddress refuses a value that is not empty and not a bare address, such as
+// one with a display name or angle brackets: it goes to sendmail(8) as an
+// argument.
+func bareAddress(name, value string) error {
+	if value == "" {
+		return nil
+	}
+	a, err := mail.ParseAddress(value)
+	if err != nil || a.Name != "" || a.Address != value {
+		return fmt.Errorf("%s must be a bare address such as bounces@example.com", name)
+	}
+	return nil
+}
+
 func validateSecondFactor(cfg *Config) error {
 	switch cfg.SecondFactor {
 	case "optional", "required":
@@ -504,6 +522,9 @@ func Validate(cfg *Config) error {
 	}
 	if cfg.CookieSameSite != "strict" && cfg.CookieSameSite != "lax" {
 		return fmt.Errorf("cookie_samesite must be 'strict' or 'lax'")
+	}
+	if err := bareAddress("mail.bounce_address", cfg.Mail.BounceAddress); err != nil {
+		return err
 	}
 	if cfg.MultiDevice != "enabled" && cfg.MultiDevice != "disabled" {
 		return fmt.Errorf("multi_device must be 'enabled' or 'disabled'")

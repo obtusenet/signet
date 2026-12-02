@@ -39,7 +39,8 @@ func newMailer(cfg *config.Config, logger *logging.Logger) email.Sender {
 	if _, err := exec.LookPath(cfg.Mail.Program); err != nil {
 		logger.Warn(fmt.Sprintf("mail.program: %v; mail cannot be sent", err))
 	}
-	return email.NewSendmailSender(cfg.Mail.Program, cfg.Mail.FromAddress, cfg.Mail.FromName)
+	return email.NewSendmailSender(cfg.Mail.Program, cfg.Mail.FromAddress, cfg.Mail.FromName).
+		WithBounceAddress(cfg.Mail.BounceAddress)
 }
 
 // startMailLinks switches on what needs a link in mail, if it can work.  What is

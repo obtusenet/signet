@@ -558,3 +558,30 @@ func TestCookieSameSite(t *testing.T) {
 		}
 	}
 }
+
+func TestMailBounceAddress(t *testing.T) {
+	load := func(t *testing.T, content string) (*Config, error) {
+		t.Helper()
+		f, err := os.CreateTemp("", "signet-bounce-*.yaml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.Remove(f.Name()) })
+		f.WriteString(content)
+		f.Close()
+		return LoadConfig(f.Name())
+	}
+	cfg, err := load(t, "listen: \":8080\"\n")
+	if err != nil || cfg.Mail.BounceAddress != "" {
+		t.Fatalf("default: %v; want empty", err)
+	}
+	cfg, err = load(t, "mail:\n  bounce_address: bounces@example.com\n")
+	if err != nil || cfg.Mail.BounceAddress != "bounces@example.com" {
+		t.Fatalf("bare address: %v", err)
+	}
+	for _, bad := range []string{`"Bounces <bounces@example.com>"`, `"<bounces@example.com>"`, "bounces", `"-bounces"`, `"a@example.com, b@example.com"`} {
+		if _, err := load(t, "mail:\n  bounce_address: "+bad+"\n"); err == nil {
+			t.Errorf("bounce_address: %s loaded, want an error", bad)
+		}
+	}
+}

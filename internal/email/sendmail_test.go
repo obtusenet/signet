@@ -62,6 +62,45 @@ func TestSendmailInvocation(t *testing.T) {
 	}
 }
 
+// A bounce address replaces the sender's in the envelope only.
+func TestSendmailBounceAddress(t *testing.T) {
+	program, args, stdin := fakeSendmail(t, "")
+	s := NewSendmailSender(program, "noreply@example.com", "Signet").WithBounceAddress("bounces@example.com")
+	if err := s.Send("user@example.com", "Hello", "body\n", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := readString(t, args), "-i\n-f\nbounces@example.com\n--\nuser@example.com\n"; got != want {
+		t.Errorf("args:\n%s\nwant:\n%s", got, want)
+	}
+	if got := parseMessage(t, stdin).Header.Get("From"); got != `"Signet" <noreply@example.com>` {
+		t.Errorf("From: %q", got)
+	}
+
+	// Without a sender's address the mail system fills in From:, and the
+	// bounce address is still the envelope.
+	program, args, stdin = fakeSendmail(t, "")
+	s = NewSendmailSender(program, "", "Signet").WithBounceAddress("bounces@example.com")
+	if err := s.Send("user@example.com", "Hello", "body\n", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := readString(t, args), "-i\n-f\nbounces@example.com\n--\nuser@example.com\n"; got != want {
+		t.Errorf("args:\n%s\nwant:\n%s", got, want)
+	}
+	if got := parseMessage(t, stdin).Header.Get("From"); got != "" {
+		t.Errorf("From: %q", got)
+	}
+
+	// An empty bounce address changes nothing.
+	program, args, _ = fakeSendmail(t, "")
+	s = NewSendmailSender(program, "noreply@example.com", "Signet").WithBounceAddress("")
+	if err := s.Send("user@example.com", "Hello", "body\n", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := readString(t, args); got != "-i\n-f\nnoreply@example.com\n--\nuser@example.com\n" {
+		t.Errorf("args: %q", got)
+	}
+}
+
 func TestSendmailWithoutFromLeavesItToTheMailSystem(t *testing.T) {
 	program, args, stdin := fakeSendmail(t, "")
 	s := NewSendmailSender(program, "", "Signet")
@@ -188,6 +227,7 @@ func TestSendmailRefusesHeaderInjection(t *testing.T) {
 		"subject":   {NewSendmailSender(program, "", ""), "a@example.com", "Hello\r\nBcc: b@example.com"},
 		"from":      {NewSendmailSender(program, "a@example.com\nBcc: b@example.com", ""), "a@example.com", "Hello"},
 		"name":      {NewSendmailSender(program, "a@example.com", "x\nBcc: b@example.com"), "a@example.com", "Hello"},
+		"bounce":    {NewSendmailSender(program, "", "").WithBounceAddress("a@example.com\nBcc: b@example.com"), "a@example.com", "Hello"},
 	} {
 		if err := s.sender.Send(s.to, s.subject, "body\n", ""); err == nil {
 			t.Errorf("%s: accepted", name)

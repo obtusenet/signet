@@ -255,8 +255,9 @@ is your mail system's decision.
 | Setting | Default | Meaning |
 |---|---|---|
 | `mail.program` | `/usr/sbin/sendmail` | Empty writes every message, PINs included, to the log: for development only |
-| `mail.from_address` | empty | The sender, which receives bounces. Empty leaves it to the mail system |
+| `mail.from_address` | empty | The sender, which receives bounces unless `mail.bounce_address` is set. Empty leaves it to the mail system |
 | `mail.from_name` | `Signet` | |
+| `mail.bounce_address` | empty | The envelope sender (`sendmail -f`), which receives bounces. Empty uses `mail.from_address`. Signet does not read bounces: send them to a mailbox someone reads |
 
 ### Claims hook
 

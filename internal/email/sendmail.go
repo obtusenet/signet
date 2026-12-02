@@ -31,6 +31,8 @@ type SendmailSender struct {
 	program  string
 	fromAddr string
 	fromName string
+	// envelope is the envelope sender (-f), which receives bounces.
+	envelope string
 	timeout  time.Duration
 }
 
@@ -41,13 +43,23 @@ func NewSendmailSender(program, fromAddr, fromName string) *SendmailSender {
 		program:  program,
 		fromAddr: fromAddr,
 		fromName: fromName,
+		envelope: fromAddr,
 		timeout:  sendmailTimeout,
 	}
 }
 
+// WithBounceAddress sends bounces to addr instead of the sender's address; an
+// empty addr changes nothing.
+func (s *SendmailSender) WithBounceAddress(addr string) *SendmailSender {
+	if addr != "" {
+		s.envelope = addr
+	}
+	return s
+}
+
 // Send hands one message to the mail system.  html may be empty.
 func (s *SendmailSender) Send(to, subject, text, html string) error {
-	for _, field := range []string{to, subject, s.fromAddr, s.fromName} {
+	for _, field := range []string{to, subject, s.fromAddr, s.fromName, s.envelope} {
 		if strings.ContainsAny(field, "\r\n") {
 			return errors.New("line break in a mail header")
 		}
@@ -60,8 +72,8 @@ func (s *SendmailSender) Send(to, subject, text, html string) error {
 	// -i: a line holding a single dot does not end the message.
 	// --: an address cannot be taken for an option.
 	args := []string{"-i"}
-	if s.fromAddr != "" {
-		args = append(args, "-f", s.fromAddr)
+	if s.envelope != "" {
+		args = append(args, "-f", s.envelope)
 	}
 	args = append(args, "--", to)
 

@@ -650,7 +650,7 @@ infrastructure.
 .Bl -tag -width Ds
 .It Li mail.program
 The program to run, as
-.Li program -i [-f from_address] \-\- recipient
+.Li program -i [-f address] \-\- recipient
 with the message on standard input.
 If it exits with a failure, or does not finish within 30 seconds, the failure is
 logged.
@@ -661,13 +661,11 @@ warns at startup; only use that for development.
 Default:
 .Pa /usr/sbin/sendmail .
 .It Li mail.from_address
-The sender's address, used for both the envelope and the
+The sender's address, used for the
 .Dq From
-header.
-It must be able to receive mail, because bounces go to it: if it cannot,
-a message that
-fails after being queued is lost, and signet only ever learns that it was
-queued.
+header, and for the envelope unless
+.Li mail.bounce_address
+is set.
 If empty, the mail system fills it in.
 Default: empty.
 .It Li mail.from_name
@@ -675,7 +673,35 @@ The sender's display name, used only with
 .Li mail.from_address .
 Default:
 .Dq Signet .
+.It Li mail.bounce_address
+The envelope sender, given to
+.Xr sendmail 8
+as
+.Fl f ,
+so bounces go to it.
+A bare address, without a display name or angle brackets.
+If empty,
+.Li mail.from_address
+is the envelope sender.
+Setting it lets
+.Dq From
+be an address nobody reads while bounces reach one that somebody does.
+Default: empty.
 .El
+.Pp
+Signet does not read bounces.
+It sends mail only when someone asks for it on a page, a PIN, a recovery link
+or a registration link, and the bounce comes back after that person has
+stopped waiting; refusing mail to an address that bounced would lock its
+owner out once the mailbox works again.
+The rate limits above already bound how often one address, or one client, can
+be mailed.
+So send bounces to a mailbox someone reads, through
+.Li mail.bounce_address
+or
+.Li mail.from_address :
+a message that fails after being queued is otherwise lost, and signet only
+ever learns that it was queued.
 .Pp
 The external claims hook configuration; the program's protocol is in
 .Xr signet-hooks 5 :

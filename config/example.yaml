@@ -118,9 +118,12 @@ allowed_redirect_hosts:
 # Signet hands messages to the system's mail infrastructure, like mail(1).
 mail:
   program: "/usr/sbin/sendmail"    # empty writes messages, PINs included, to the log
-  # Bounces go here, so it must be able to receive mail. Empty leaves it to the mail system.
+  # The From: address. Empty leaves it to the mail system.
   from_address: "noreply@signet.local"
   from_name: "Signet"
+  # The envelope sender, which receives bounces; empty uses from_address.
+  # Signet does not read bounces, so send them to a mailbox someone reads.
+  bounce_address: ""
 
 # External Claims Hook
 claims_hook:
