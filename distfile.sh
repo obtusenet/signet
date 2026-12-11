@@ -13,7 +13,7 @@
 
 set -eu
 
-VERSION="${VERSION:-0.16.1}"
+VERSION="${VERSION:-0.16.2}"
 DISTNAME="signet-${VERSION}"
 case "${1:-zip}" in
 zip | both) DISTFILE="${DISTNAME}.zip" ;;

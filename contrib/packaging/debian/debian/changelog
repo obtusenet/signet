@@ -1,3 +1,9 @@
+signet (0.16.2-1) unstable; urgency=medium
+
+  * Release 0.16.2.
+
+ -- Code <code@obtusenet.com>  Fri, 11 Dec 2026 18:00:10 +0000
+
 signet (0.16.1-1) unstable; urgency=medium
 
   * Release 0.16.1.
