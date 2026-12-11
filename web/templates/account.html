@@ -259,6 +259,8 @@
     section { margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--border); }
     section h2 { margin: 0 0 12px; font-size: 18px; color: var(--heading); }
     section label { display: block; margin-top: 12px; }
+    #recovery-list { margin: 12px 0; }
+    #totp-new-codes { margin-top: 12px; }
     .avatar { display: block; width: 96px; height: 96px; border-radius: 50%; object-fit: cover; border: 1px solid var(--border); margin-bottom: 12px; }
     .profile { display: flex; align-items: center; gap: 16px; margin-bottom: 16px; }
     .profile .avatar { margin: 0; flex: none; }
@@ -356,7 +358,7 @@
       <ul id="totp-keys"{{if not .TOTPKeys}} hidden{{end}}>
         {{range .TOTPKeys}}
         <li data-id="{{.ID}}" data-label="{{.Label}}">
-          <span>{{.Label}}<small>Added {{.CreatedAt.Format "2006-01-02"}}</small></span>
+          <span>{{.Label}}<small>Added {{.CreatedAt.UTC.Format "2006-01-02"}}</small></span>
           {{if $.Fresh}}<button class="remove totp-remove" type="button">Remove</button>{{end}}
         </li>
         {{end}}
@@ -506,7 +508,8 @@
           const details = document.createElement('span');
           details.textContent = credential.label;
           const added = document.createElement('small');
-          added.textContent = 'Added ' + new Date(credential.created_at).toLocaleDateString();
+          // The date as the authenticator apps' are shown: YYYY-MM-DD, in UTC.
+          added.textContent = 'Added ' + new Date(credential.created_at).toISOString().slice(0, 10);
           details.append(added);
           item.append(details);
           if (fresh) {
