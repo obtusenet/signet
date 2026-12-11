@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 PORTNAME=	signet
-DISTVERSION=	0.16.2
+DISTVERSION=	0.16.3
 CATEGORIES=	www
 # The distfile is `make build`'s tarball, with vendor/, attached to the GitHub
 # release.  The box targets copy it into DISTDIR, so a build before the release

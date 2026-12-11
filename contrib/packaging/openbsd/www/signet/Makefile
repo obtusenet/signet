@@ -3,7 +3,7 @@
 
 COMMENT =	multi-factor authentication server
 
-DISTNAME =	signet-0.16.2
+DISTNAME =	signet-0.16.3
 DISTFILES =	${DISTNAME}.zip
 EXTRACT_SUFX =	.zip
 # The zip is attached to the GitHub release.  Before the release is published,
