@@ -24,6 +24,20 @@ issue or pull request.
    package or Docker paths and have the tools, run the matching target:
    `make test-docker`, `make test-linux` or `make test-deb`. For the RADIUS
    client, `make test-radius` runs Signet against FreeRADIUS in Docker.
+   If you change how a page looks, take the README's screenshots again and
+   look at them before committing:
+
+   ```sh
+   make screenshots PLAYWRIGHT=/path/to/playwright/index.mjs
+   ```
+
+   It starts the sample signet of `examples/screenshots` on a free loopback
+   port, walks its pages in headless Chromium (a wrong password, a mailed PIN,
+   registration, recovery, the account page while a picture, a passkey and an
+   authenticator app are added, the code step, a security-key invite) and
+   writes each, light and dark, to `docs/screenshots`. It needs node and
+   Playwright, which Signet does not depend on. A step that stops says what
+   the page said; `SHOTS_DEBUG=1` prints the page's console and its requests.
 3. **Update the documentation in the same change.** Each change that alters
    behaviour updates the matching places:
    - the manual page (`man/`);

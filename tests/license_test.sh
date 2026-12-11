@@ -10,7 +10,7 @@ cd "$ROOT" || exit 2
 missing=0
 for f in $(git ls-files | grep -v '^vendor/'); do
 	case "$f" in
-	*.go|*.sh|*.py|*.js|*Makefile|*.rc|*Dockerfile|man/man[1-9]/*) ;;
+	*.go|*.sh|*.py|*.js|*.mjs|*Makefile|*.rc|*Dockerfile|man/man[1-9]/*) ;;
 	*) head -c2 "$f" | grep -q '#!' || continue ;;
 	esac
 	# The header is in the first four lines: after a shebang, if there is one.

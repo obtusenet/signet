@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Obtuse Networking LLC
 # SPDX-License-Identifier: MIT
 
-.PHONY: vuln vuln-box vuln-host vuln-current build-current test-go-current all build test regress test-go test-js test-hooks test-license test-configs test-sbom sbom configs test-unit test-e2e test-web-servers test-web-servers-tree clean run \
+.PHONY: vuln vuln-box vuln-host vuln-current build-current test-go-current all build test regress test-go test-js test-hooks test-license test-configs test-sbom sbom configs test-unit test-e2e test-web-servers test-web-servers-tree screenshots clean run \
 	fmt vet lint install distfile man install-man \
 	build-package deploy-package box check-dist release docker-image test-docker test-radius test-web test-linux deb test-deb freebsd-package test-freebsd
 
@@ -30,6 +30,14 @@ need = @test -n "$($(1))" || { echo "$(1) is not set: give $(1)=user@host or set
 # Compile the binary to build/signet.
 all:
 	go build $(LDFLAGS) -o $(BUILD_DIR)/$(BINARY_NAME) ./cmd/signet
+
+# The README's screenshots, in docs/screenshots: the sample signet of
+# examples/screenshots, walked in a headless browser (scripts/screenshots.mjs).
+# Needs node and Playwright, which signet does not depend on: set PLAYWRIGHT to
+# Playwright's index.mjs (here or in local.mk).  Not part of all or test.
+PLAYWRIGHT ?=
+screenshots: all
+	PLAYWRIGHT="$(PLAYWRIGHT)" node scripts/screenshots.mjs
 
 # The source tarball, dist/signet-<version>.tar.gz: the working tree's tracked
 # and untracked non-ignored files plus vendor/, so it builds with no network.

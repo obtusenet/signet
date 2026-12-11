@@ -9,6 +9,11 @@ passwords or implement security keys.
 It is one Go binary with its accounts in a CSV file and its sessions in SQLite, and
 it runs on OpenBSD, FreeBSD and Linux, behind Caddy, nginx or OpenBSD's httpd.
 
+<table><tr>
+<td><img src="docs/screenshots/login-light.png" width="400" alt="The sign-in page"></td>
+<td><img src="docs/screenshots/account-dark.png" width="400" alt="The account page, dark"></td>
+</tr></table>
+
 ## What it does
 
 - **Sign-in methods:** passwords (argon2id or bcrypt), security keys and passkeys
@@ -32,6 +37,33 @@ it runs on OpenBSD, FreeBSD and Linux, behind Caddy, nginx or OpenBSD's httpd.
   syslog or the systemd journal. The pages are templates you can edit.
 - **Packaging:** OpenBSD and FreeBSD ports, a Debian 13 package, a Docker image
   and an install script for systemd Linux.
+
+## Screenshots
+
+Signet's pages on a sample instance (`examples/screenshots`), in the browser's
+light scheme; each page follows the dark one too. Click one for the full size.
+`make screenshots` takes them again (see `docs/CONTRIBUTING.md`).
+
+<table>
+<tr>
+<td align="center"><a href="docs/screenshots/login-light.png"><img src="docs/screenshots/login-light.png" width="200" alt="The sign-in page"></a><br>The sign-in page · <a href="docs/screenshots/login-dark.png">dark</a></td>
+<td align="center"><a href="docs/screenshots/login-error-light.png"><img src="docs/screenshots/login-error-light.png" width="200" alt="A wrong password"></a><br>A wrong password · <a href="docs/screenshots/login-error-dark.png">dark</a></td>
+<td align="center"><a href="docs/screenshots/login-pin-light.png"><img src="docs/screenshots/login-pin-light.png" width="200" alt="A PIN sent by mail"></a><br>A PIN sent by mail · <a href="docs/screenshots/login-pin-dark.png">dark</a></td>
+<td align="center"><a href="docs/screenshots/mail-pin-light.png"><img src="docs/screenshots/mail-pin-light.png" width="200" alt="The PIN message"></a><br>The PIN message</td>
+</tr>
+<tr>
+<td align="center"><a href="docs/screenshots/login-code-light.png"><img src="docs/screenshots/login-code-light.png" width="200" alt="The second step: a code"></a><br>The second step: a code · <a href="docs/screenshots/login-code-dark.png">dark</a></td>
+<td align="center"><a href="docs/screenshots/register-light.png"><img src="docs/screenshots/register-light.png" width="200" alt="Create an account"></a><br>Create an account · <a href="docs/screenshots/register-dark.png">dark</a></td>
+<td align="center"><a href="docs/screenshots/recover-light.png"><img src="docs/screenshots/recover-light.png" width="200" alt="Password recovery"></a><br>Password recovery · <a href="docs/screenshots/recover-dark.png">dark</a></td>
+<td align="center"><a href="docs/screenshots/webauthn-invite-light.png"><img src="docs/screenshots/webauthn-invite-light.png" width="200" alt="A security-key invite"></a><br>A security-key invite · <a href="docs/screenshots/webauthn-invite-dark.png">dark</a></td>
+</tr>
+<tr>
+<td align="center"><a href="docs/screenshots/account-new-light.png"><img src="docs/screenshots/account-new-light.png" width="200" alt="The account page, new"></a><br>The account page, new · <a href="docs/screenshots/account-new-dark.png">dark</a></td>
+<td align="center"><a href="docs/screenshots/account-totp-light.png"><img src="docs/screenshots/account-totp-light.png" width="200" alt="Adding an authenticator app"></a><br>Adding an authenticator app · <a href="docs/screenshots/account-totp-dark.png">dark</a></td>
+<td align="center"><a href="docs/screenshots/account-recovery-light.png"><img src="docs/screenshots/account-recovery-light.png" width="200" alt="Its recovery codes"></a><br>Its recovery codes · <a href="docs/screenshots/account-recovery-dark.png">dark</a></td>
+<td align="center"><a href="docs/screenshots/account-light.png"><img src="docs/screenshots/account-light.png" width="200" alt="The account page, filled in"></a><br>The account page, filled in · <a href="docs/screenshots/account-dark.png">dark</a></td>
+</tr>
+</table>
 
 ## Signet is not an OIDC or OAuth 2.0 provider
 

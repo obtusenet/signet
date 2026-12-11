@@ -79,6 +79,9 @@ These need Docker, and are not part of `make test`:
 - `make test-radius`: Signet against FreeRADIUS in Docker
 - `make test-linux`
 - `make deb` and `make test-deb`
+- `make screenshots` (`PLAYWRIGHT`): the README's pictures in `docs/screenshots`,
+  from the sample in `examples/screenshots`. Take them again when a page's look
+  changes, and look at them before committing.
 
 The box targets build and test on real OpenBSD and FreeBSD machines over ssh. They
 need `TESTBOX` or `FBSDBOX` as `user@host`, given on the command line or in

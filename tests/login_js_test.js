@@ -51,3 +51,15 @@ test('a path that resolves to another host goes to the account page', () => {
     assert.strictEqual(page({ referrer }).returnTo(), '/account', referrer);
   }
 });
+
+// The PIN field is hidden until a PIN is sent, inside the form whose button sends
+// it.  A required field the browser cannot show stops that form from submitting
+// ("An invalid form control is not focusable"), so Send PIN did nothing.  The
+// script checks for an empty PIN itself.
+test('the PIN field, hidden until a PIN is sent, is not required', () => {
+  const form = html.slice(html.indexOf('<form id="email-pin-form">'), html.indexOf('</form>', html.indexOf('<form id="email-pin-form">')));
+  const field = form.match(/<input[^>]*id="pin-code"[^>]*>/);
+  assert.ok(field, 'the PIN field is in the PIN form');
+  assert.ok(!/\srequired[\s>]/.test(field[0]), field[0]);
+  assert.ok(form.includes('<div class="form-group" id="pin-step" style="display: none;">'), 'the PIN step starts hidden');
+});

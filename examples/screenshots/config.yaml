@@ -1,0 +1,39 @@
+# The sample signet that `make screenshots` photographs (scripts/screenshots.mjs).
+# Not an example to copy: it runs on loopback over plain HTTP, with throwaway
+# secrets.  The script fills in @DIR@ (its temporary directory), @PORT@ and
+# @ROOT@ (the repository).
+#
+# Everything a page can show is on: password, mailed PIN, authenticator apps,
+# passkeys, registration, recovery and pictures.  Mail goes to a stand-in
+# sendmail that keeps each message, so the PIN message is photographed too.
+
+listen: "127.0.0.1:@PORT@"
+database_path: "@DIR@/sessions.db"
+csv_path: "@DIR@/users.csv"
+templates_dir: "@ROOT@/web/templates"
+static_dir: "@ROOT@/web/static"
+cookie_secret: "screenshots-only-screenshots-only-screenshots-only"
+cookie_secure: false
+log_syslog: false
+
+public_url: "http://localhost:@PORT@"
+self_registration: "enabled"
+self_registration_approval: "auto_approve"
+password_recovery: "enabled"
+avatars: "enabled"
+
+webauthn_rpid: "localhost"
+webauthn_rp_name: "Signet"
+webauthn_origins:
+  - "http://localhost:@PORT@"
+
+auth_methods:
+  password: "enabled"
+  webauthn: "enabled"
+  email_pin: "enabled"
+  totp: "enabled"
+
+mail:
+  program: "@DIR@/sendmail"
+  from_address: "signin@example.com"
+  from_name: "Signet"
