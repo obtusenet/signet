@@ -42,7 +42,7 @@ func newValidateTestServer(t *testing.T, rateLimit int) (*Server, *cookie.Cookie
 		logger:       logger,
 	}
 
-	key, err := s.apiClients.Create(context.Background(), "test-app", []string{"https://app.example.com"})
+	key, err := s.apiClients.Create(context.Background(), "test-app", []string{"https://app.example.com"}, nil)
 	if err != nil {
 		t.Fatalf("creating client: %v", err)
 	}

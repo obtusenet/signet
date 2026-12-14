@@ -3,7 +3,7 @@
 .\" SPDX-License-Identifier: MIT
 .\" $OpenBSD$
 .\"
-.Dd $Mdocdate: November 29 2026 $
+.Dd $Mdocdate: December 14 2026 $
 .Dt SIGNET-API 7
 .Os
 .Sh NAME
@@ -135,6 +135,7 @@ for
 .Cm /session
 and
 .Cm /api/v1/validate .
+The account API answers the first form.
 Plain-text bodies remain only on the HTML form paths
 .Pq Cm POST /login No without JSON negotiation , Cm GET /login .
 .El
@@ -879,6 +880,67 @@ the response adds the matching CORS headers, and
 answers
 .Sy 204 .
 .El
+.Ss Account API
+For a program that manages members.
+Each path needs a right the client was given at registration,
+.Cm signet client-add Fl -allow Ar lock,unlock,revoke ;
+a client without it gets
+.Sy 403 .
+Validation needs no right.
+The body is exactly
+.Li {"email":"..."} ,
+matched without regard to case.
+The calls share the client's
+.Va api_rate_limit
+budget with
+.Cm /api/v1/validate ,
+answer no CORS, and are refused
+.Pq Sy 403
+from a browser on another site.
+Each change is logged with the client's name and the account.
+Repeating a call is harmless and answers
+.Sy 200 .
+.Bl -tag -width Ds
+.It Cm POST /api/v1/account/lock
+Right
+.Li lock .
+Sets the account's
+.Dq locked
+flag in the CSV file, then ends every session of the account.
+.Li {"success":true,"email":...,"locked":true,"sessions":N}
+.It Cm POST /api/v1/account/unlock
+Right
+.Li unlock .
+Clears the flag and the account's failed sign-ins; ends no session.
+.Li {"success":true,"email":...,"locked":false}
+.It Cm POST /api/v1/account/sessions/revoke
+Right
+.Li revoke .
+Ends every session of the account and changes nothing else; a RADIUS name is
+accepted too.
+.Li {"success":true,"email":...,"sessions":N}
+.El
+.Pp
+.Bl -tag -width Ds -compact
+.It Sy 400
+the body is not one JSON object with
+.Li email
+alone, or the address is empty.
+.It Sy 401
+a missing or unknown API key.
+.It Sy 403
+the client lacks the right, or a browser on another site.
+.It Sy 404
+an account the CSV file does not have
+.Po for
+.Cm sessions/revoke ,
+one that also has no session
+.Pc .
+.It Sy 405
+any method but POST.
+.It Sy 429
+over the client's budget.
+.El
 .Ss Miscellaneous
 .Bl -tag -width Ds
 .It Cm GET /health
@@ -981,9 +1043,13 @@ A refusal is in the log.
 .Pp
 Removing an account from the CSV file by hand, or setting its
 .Dq locked
-flag, stops new logins but leaves existing sessions valid until they expire;
-.Cm signet user-delete
-ends them.
+flag by hand, stops new logins but leaves existing sessions valid until they
+expire;
+.Cm signet user-delete ,
+.Cm signet user-lock
+and
+.Cm POST /api/v1/account/lock
+end them.
 .Pp
 An API client's key is shown once by
 .Cm signet client-add ;

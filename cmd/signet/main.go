@@ -69,6 +69,8 @@ func main() {
 		cmdUserDeleteWebAuthn(os.Args[2:])
 	case "user-delete-totp":
 		cmdUserDeleteTOTP(os.Args[2:])
+	case "user-lock":
+		cmdUserLock(os.Args[2:])
 	case "user-unlock":
 		cmdUserUnlock(os.Args[2:])
 	case "session-revoke":
@@ -766,7 +768,6 @@ func cmdUserDeleteTOTP(args []string) {
 	fmt.Printf("Removed %d TOTP keys of %s\n", removed, email)
 }
 
-// cmdUserUnlock clears an account's count of failed sign-ins, ending a lock.
 // cmdSessionRevoke ends every session of an account and changes nothing else.  It
 // is how a RADIUS account, which has no row in users.csv, is signed out; its
 // server decides whether it may sign in again.
@@ -815,6 +816,10 @@ func cmdSessionRevoke(args []string) {
 	fmt.Printf("Ended %d sessions of %s\n", n, account)
 }
 
+// cmdUserUnlock lets an account sign in again: it clears the locked flag in
+// users.csv and the count of failed sign-ins, as POST /api/v1/account/unlock
+// does.  An address users.csv lacks (a RADIUS name) has only its failures
+// cleared.
 func cmdUserUnlock(args []string) {
 	fs := flag.NewFlagSet("user-unlock", flag.ExitOnError)
 	configPath := fs.String("config", defaultConfig, "path to config file")
@@ -825,30 +830,118 @@ func cmdUserUnlock(args []string) {
 		os.Exit(1)
 	}
 	email := fs.Arg(0)
-	dbStore, _ := openAPIStore(*configPath)
+	_, backend, dbStore, logger := openAccountStores(*configPath)
+	defer logger.Close()
 	defer dbStore.Close()
+	defer backend.Close()
+
 	// Any threshold opens the table.
 	lockout, err := auth.NewLockout(dbStore.DB(), 1, time.Minute)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		dbStore.Close()
 		os.Exit(1)
 	}
 	ctx := context.Background()
+
+	wasLocked := false
+	user, err := backend.GetUser(email)
+	switch {
+	case err == nil:
+		email = user.Email
+	case errors.Is(err, csv.ErrUserNotFound):
+		user = nil
+	default:
+		fmt.Fprintf(os.Stderr, "Error reading users: %v\n", err)
+		os.Exit(1)
+	}
 	failures, err := lockout.Failures(ctx, email)
-	if err == nil {
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error reading failed sign-ins: %v\n", err)
+		os.Exit(1)
+	}
+	if user != nil {
+		wasLocked, _, err = server.UnlockAccount(ctx, backend, lockout, user)
+	} else {
 		_, err = lockout.Clear(ctx, email)
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error clearing failed sign-ins: %v\n", err)
-		dbStore.Close()
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
-	if failures == 0 {
-		fmt.Printf("%s has no failed sign-ins to clear\n", email)
+
+	if !wasLocked && failures == 0 {
+		fmt.Printf("%s is not locked and has no failed sign-ins to clear\n", email)
 		return
 	}
-	fmt.Printf("Cleared %d failed sign-ins of %s; it can sign in again\n", failures, email)
+	logger.Info(fmt.Sprintf("account unlocked: %s (was locked: %v; failed sign-ins cleared: %d)", email, wasLocked, failures))
+	if wasLocked {
+		fmt.Printf("Cleared the locked flag of %s\n", email)
+	}
+	if failures > 0 {
+		fmt.Printf("Cleared %d failed sign-ins of %s\n", failures, email)
+	}
+	fmt.Printf("%s can sign in again\n", email)
+}
+
+// cmdUserLock locks an account in users.csv and ends its sessions, as POST
+// /api/v1/account/lock does.  `user-unlock` undoes the lock; the sessions stay
+// ended.
+func cmdUserLock(args []string) {
+	fs := flag.NewFlagSet("user-lock", flag.ExitOnError)
+	configPath := fs.String("config", defaultConfig, "path to config file")
+	fs.Parse(args)
+
+	if fs.NArg() != 1 {
+		fmt.Fprintf(os.Stderr, "Usage: signet user-lock [options] <email>\n")
+		os.Exit(1)
+	}
+	_, backend, dbStore, logger := openAccountStores(*configPath)
+	defer logger.Close()
+	defer dbStore.Close()
+	defer backend.Close()
+
+	user, err := backend.GetUser(fs.Arg(0))
+	if errors.Is(err, csv.ErrUserNotFound) {
+		fmt.Fprintf(os.Stderr, "No account %s in users.csv\n", fs.Arg(0))
+		os.Exit(1)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error reading users: %v\n", err)
+		os.Exit(1)
+	}
+	n, err := server.LockAccount(context.Background(), backend, session.NewStore(dbStore.DB()), user)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+	logger.Info(fmt.Sprintf("account locked: %s; %d sessions ended", user.Email, n))
+	fmt.Printf("Locked %s and ended %d sessions\n", user.Email, n)
+}
+
+// openAccountStores opens what changing an account needs: the configuration,
+// users.csv, the database and the log.  It exits on failure.
+func openAccountStores(configPath string) (*config.Config, *csv.Backend, *db.DB, *logging.Logger) {
+	cfg, err := config.LoadConfig(configPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error loading config: %v\n", err)
+		os.Exit(1)
+	}
+	logger, err := logging.New(cfg.LogSyslog, cfg.LogLevel)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error initializing logger: %v\n", err)
+		os.Exit(1)
+	}
+	backend, err := csv.New(cfg.CSVPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error initializing CSV backend: %v\n", err)
+		os.Exit(1)
+	}
+	dbStore, err := db.New(cfg.DatabasePath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error opening database: %v\n", err)
+		os.Exit(1)
+	}
+	return cfg, backend, dbStore, logger
 }
 
 // cmdAvatarRemove takes down an account's picture, whatever avatars says: one
@@ -981,10 +1074,11 @@ Commands:
   user-list-webauthn List WebAuthn credentials for a user
   user-delete-webauthn Delete a WebAuthn credential
   user-delete-totp   Remove an account's TOTP keys, for a lost authenticator
-  user-unlock        Clear an account's failed sign-ins, ending a lockout
+  user-lock          Lock an account and end its sessions
+  user-unlock        Clear an account's locked flag and failed sign-ins
   session-revoke     End every session of an account, local or RADIUS
   avatar-remove      Remove an account's picture
-  client-add         Register an application allowed to call /api/v1/validate
+  client-add         Register an application allowed to call the API
   client-list        List registered applications
   client-revoke      Delete a registered application
   version            Show version information
@@ -1015,7 +1109,8 @@ func openAPIStore(configPath string) (*db.DB, *apiclient.Store) {
 func cmdClientAdd(args []string) {
 	fs := flag.NewFlagSet("client-add", flag.ExitOnError)
 	configPath := fs.String("config", defaultConfig, "path to config file")
-	origins := fs.String("origins", "", "comma-separated browser origins allowed to call the API")
+	origins := fs.String("origins", "", "comma-separated browser origins allowed to call /api/v1/validate")
+	allow := fs.String("allow", "", "comma-separated rights besides validation: "+strings.Join(apiclient.Rights, ", "))
 	fs.Parse(args)
 
 	if fs.NArg() < 1 {
@@ -1033,13 +1128,22 @@ func cmdClientAdd(args []string) {
 	dbStore, store := openAPIStore(*configPath)
 	defer dbStore.Close()
 
-	key, err := store.Create(context.Background(), fs.Arg(0), list)
+	rights, err := apiclient.CheckRights(strings.Split(*allow, ","))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: --allow: %v\n", err)
+		os.Exit(1)
+	}
+
+	key, err := store.Create(context.Background(), fs.Arg(0), list, rights)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error creating client: %v\n", err)
 		os.Exit(1)
 	}
 
 	fmt.Printf("Client %q registered.\n", fs.Arg(0))
+	if len(rights) > 0 {
+		fmt.Printf("Rights besides validation: %s\n", strings.Join(rights, ", "))
+	}
 	fmt.Printf("API key (shown once, store it now): %s\n", key)
 }
 
@@ -1062,13 +1166,17 @@ func cmdClientList(args []string) {
 		return
 	}
 
-	fmt.Printf("%-24s %-40s %s\n", "NAME", "ALLOWED ORIGINS", "CREATED")
+	fmt.Printf("%-24s %-40s %-20s %s\n", "NAME", "ALLOWED ORIGINS", "RIGHTS", "CREATED")
 	for _, c := range clients {
 		origins := strings.Join(c.AllowedOrigins, ",")
 		if origins == "" {
 			origins = "-"
 		}
-		fmt.Printf("%-24s %-40s %s\n", c.Name, origins, c.CreatedAt.Format("2006-01-02 15:04"))
+		rights := strings.Join(c.Rights, ",")
+		if rights == "" {
+			rights = "-"
+		}
+		fmt.Printf("%-24s %-40s %-20s %s\n", c.Name, origins, rights, c.CreatedAt.Format("2006-01-02 15:04"))
 	}
 }
 

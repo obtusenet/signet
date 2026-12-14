@@ -26,7 +26,7 @@ func TestCreateAndLookup(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 
-	key, err := s.Create(ctx, "scribe", []string{"https://app.example.com"})
+	key, err := s.Create(ctx, "scribe", []string{"https://app.example.com"}, nil)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -74,13 +74,13 @@ func TestDuplicateName(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 
-	if _, err := s.Create(ctx, "dup", nil); err != nil {
+	if _, err := s.Create(ctx, "dup", nil, nil); err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if _, err := s.Create(ctx, "dup", nil); err == nil {
+	if _, err := s.Create(ctx, "dup", nil, nil); err == nil {
 		t.Error("creating the same name twice succeeded")
 	}
-	if _, err := s.Create(ctx, "  ", nil); err == nil {
+	if _, err := s.Create(ctx, "  ", nil, nil); err == nil {
 		t.Error("creating an unnamed client succeeded")
 	}
 }
@@ -89,7 +89,7 @@ func TestListAndRevoke(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 
-	key, err := s.Create(ctx, "wiki", []string{"https://wiki.example.com", "https://m.example.com"})
+	key, err := s.Create(ctx, "wiki", []string{"https://wiki.example.com", "https://m.example.com"}, nil)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -124,7 +124,7 @@ func TestOriginAllowed(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 
-	if _, err := s.Create(ctx, "a", []string{"https://a.example.com"}); err != nil {
+	if _, err := s.Create(ctx, "a", []string{"https://a.example.com"}, nil); err != nil {
 		t.Fatalf("create: %v", err)
 	}
 
@@ -157,5 +157,51 @@ func TestLimiter(t *testing.T) {
 		if !unlimited.Allow("x") {
 			t.Fatal("a zero limit must not limit")
 		}
+	}
+}
+
+func TestRights(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	plain, err := s.Create(ctx, "reader", nil, nil)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	c, err := s.Lookup(ctx, plain)
+	if err != nil {
+		t.Fatalf("lookup: %v", err)
+	}
+	for _, r := range Rights {
+		if c.Has(r) {
+			t.Errorf("a client registered without rights has %q", r)
+		}
+	}
+
+	key, err := s.Create(ctx, "members", nil, []string{"revoke", " Lock ", "lock"})
+	if err != nil {
+		t.Fatalf("create with rights: %v", err)
+	}
+	c, err = s.Lookup(ctx, key)
+	if err != nil {
+		t.Fatalf("lookup: %v", err)
+	}
+	if strings.Join(c.Rights, " ") != "lock revoke" {
+		t.Errorf("rights = %v, want [lock revoke]", c.Rights)
+	}
+	if !c.Has(RightLock) || c.Has(RightUnlock) || !c.Has(RightRevoke) {
+		t.Errorf("Has disagrees with %v", c.Rights)
+	}
+
+	list, err := s.List(ctx)
+	if err != nil || len(list) != 2 || strings.Join(list[0].Rights, " ") != "lock revoke" {
+		t.Errorf("list = %+v, err %v", list, err)
+	}
+
+	if _, err := s.Create(ctx, "bad", nil, []string{"delete"}); err == nil {
+		t.Error("an unknown right was accepted")
+	}
+	if _, err := s.Lookup(ctx, "sk_none"); err == nil {
+		t.Error("lookup of an unknown key succeeded")
 	}
 }

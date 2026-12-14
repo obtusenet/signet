@@ -163,11 +163,12 @@ For real use:
 signet user-add [-hash bcrypt|argon2id] [-password-stdin] <email> [password]
 signet user-list
 signet user-approve <email>...              # self-registered accounts
-signet user-unlock <email>                  # after a lockout
+signet user-lock <email>                    # lock, and end its sessions
+signet user-unlock <email>                  # after a lock or a lockout
 signet user-delete-totp <email>             # for a lost authenticator
 signet user-delete -confirm <email>         # also ends sessions, removes keys
 signet webauthn-invite [-ttl 24h] <email>   # one-time link to enroll a key
-signet client-add [--origins …] <name>      # an API key for /api/v1/validate
+signet client-add [--origins …] [--allow lock,unlock,revoke] <name>  # an API key
 signet avatar-remove <email>
 signet help
 ```

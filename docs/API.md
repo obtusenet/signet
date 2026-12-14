@@ -23,6 +23,8 @@ man-page form is `signet-api(7)`.
 - Sign out: `GET` or `POST /logout` → deletes the session, expires the cookie.
 - A backend validates a cookie it received from a browser with
   `POST /api/v1/validate` plus an `X-API-Key` header.
+- A client given the right can lock an account, unlock it, or end its sessions:
+  `POST /api/v1/account/lock`, `/unlock` and `/sessions/revoke` (section 4.11a).
 - Everything else (`/health`, `/static/js/webauthn.js`, `/recover`,
   `/email-pin/*`, `/webauthn/*`) is listed below.
 
@@ -134,6 +136,9 @@ Set-Cookie: signetid=<token>:<signature>; Path=/; Max-Age=86400; HttpOnly; SameS
 | DELETE | `/webauthn/credentials/{id}` | cookie | 200 JSON + cookie expired | delete your credential, ending all your sessions |
 | GET | `/webauthn/keys` | no | 200 HTML | security-key page |
 | POST | `/api/v1/validate` | `X-API-Key` + cookie | 200 JSON | server-side validation by a registered app |
+| POST | `/api/v1/account/lock` | `X-API-Key` with `lock` | 200 / 400 / 401 / 403 / 404 / 429 | lock an account and end its sessions |
+| POST | `/api/v1/account/unlock` | `X-API-Key` with `unlock` | 200 / 400 / 401 / 403 / 404 / 429 | let a locked account sign in again |
+| POST | `/api/v1/account/sessions/revoke` | `X-API-Key` with `revoke` | 200 / 400 / 401 / 403 / 404 / 429 | end an account's sessions |
 | GET | `/health` | no | 200 JSON | liveness |
 | GET | `/static/js/webauthn.js` | no | 200 JS | browser WebAuthn client |
 
@@ -604,6 +609,69 @@ responses carry the matching `Access-Control-Allow-Origin`, `-Credentials`,
 `-Headers` (`X-API-Key, Content-Type`) and `-Methods` (`POST, OPTIONS`);
 `OPTIONS` preflight answers `204`.
 
+### 4.11a `POST /api/v1/account/lock`, `/unlock` and `/sessions/revoke`
+
+For a program that manages members, such as a member service that has to stop
+a member who asked to be deleted from signing in again.  Each call needs a
+**right** the client was given when it was registered; validating a session
+needs none, and a client registered without `--allow` has none:
+
+```sh
+doas -u _signet signet client-add --config /etc/signet/config.yaml \
+  --allow lock,revoke members
+# Client "members" registered.
+# Rights besides validation: lock, revoke
+# API key (shown once, store it now): sk_...
+```
+
+A right cannot be added to a registered client: register it again under
+another name, give the application the new key, then `client-revoke` the old
+one.  `signet client-list` shows each client's rights.
+
+```
+curl -X POST http://127.0.0.1:8080/api/v1/account/lock \
+  -H 'X-API-Key: sk_...' -H 'Content-Type: application/json' \
+  -d '{"email":"a@example.com"}'
+```
+
+The body is exactly `{"email": "..."}`; the address is matched apart from case,
+and the answer names the account as `users.csv` has it.
+
+| Path | Right | Does | 200 body |
+|---|---|---|---|
+| `lock` | `lock` | sets `locked` in `users.csv`, then ends every session of the account | `{"success":true,"email":"a@example.com","locked":true,"sessions":2}` |
+| `unlock` | `unlock` | clears `locked` and the account's failed sign-ins (`account_lockout_threshold`); ends no session and restores none | `{"success":true,"email":"a@example.com","locked":false}` |
+| `sessions/revoke` | `revoke` | ends every session of the account and changes nothing else | `{"success":true,"email":"a@example.com","sessions":2}` |
+
+- **Lock is one step.** The flag is set before the sessions end, so no sign-in
+  can start a session in between.  The account is signed out everywhere, whichever
+  way each session signed in.
+- **Repeating is safe.** Locking a locked account, or unlocking an unlocked one,
+  answers 200; `sessions` is then 0.
+- **Only `users.csv` accounts** can be locked or unlocked; anything else is 404.
+  `sessions/revoke` also takes a RADIUS name, whose sessions end, and answers
+  404 only for a name that is not in `users.csv` and had no session.
+- **Logged** at info level, with the client's name and the account:
+  `account locked by client "members": a@example.com; 2 sessions ended`.  A
+  refusal for a missing right is a warning.
+- **Not for browsers.** These paths answer no CORS, and a browser's call from
+  another site is refused with 403 before the key is read.
+
+| Status | Body | Cause |
+|---|---|---|
+| 200 | as above | done, or nothing to do |
+| 400 | `{"success":false,"error":"invalid request body"}` | not JSON, a field other than `email`, or more than one object |
+| 400 | `{"success":false,"error":"email is required"}` | `email` empty or holding a line break |
+| 401 | `{"success":false,"error":"X-API-Key header required"}` | no key |
+| 401 | `{"success":false,"error":"invalid API key"}` | unknown or revoked key |
+| 403 | `{"success":false,"error":"this client may not lock accounts"}` | the client lacks the right (`unlock`, `revoke` alike) |
+| 403 | `{"success":false,"error":"Cross-origin request refused"}` | a browser on another site |
+| 404 | `{"success":false,"error":"no such account"}` | see above |
+| 405 | `{"success":false,"error":"Method not allowed"}` | not POST |
+| 429 | `{"success":false,"error":"rate limit exceeded"}` | over `api_rate_limit` per `api_rate_window`; one budget per client, shared with `/api/v1/validate` |
+
+`signet user-lock` and `signet user-unlock` do the same from the command line.
+
 ### 4.12 `GET /health`
 
 `200 {"status":"ok"}`. No authentication; safe for a load balancer probe.
@@ -624,10 +692,10 @@ is configured; `404` otherwise.
 | 303 | logout without JSON negotiation |
 | 400 | malformed request, missing field, bad/expired PIN, malformed validate body, malformed claim check on `/session` |
 | 401 | bad credentials, rate-limited login, invalid/absent session, bad or unknown API key |
-| 403 | recovery disabled, a CORS preflight from an unlisted origin, a state-changing request from another origin, or a `/session` claim check the session does not pass |
-| 404 | unknown path |
+| 403 | recovery disabled, a CORS preflight from an unlisted origin, a state-changing request from another origin, a `/session` claim check the session does not pass, or an account API call without the right |
+| 404 | unknown path, or an account the account API does not know |
 | 405 | method not allowed on a known path |
-| 429 | too many PIN requests, or validation calls over the client budget |
+| 429 | too many PIN requests, or API calls over the client budget |
 | 500 | internal error, template failure |
 | 503 | auth method disabled (`/email-pin/*`), or no RADIUS server answered (`POST /login`) |
 
@@ -790,13 +858,13 @@ await fetch('/logout', { method: 'POST', headers: { 'Accept': 'application/json'
 | `account_reauth_window` | seconds a sign-in counts as recent, for account changes |
 | `recovery_link_ttl`, `registration_link_ttl` | seconds a link works |
 | `mail_link_rate_limit`, `mail_link_rate_window`, `mail_link_source_rate_limit`, `mail_link_source_rate_window` | messages with a link, per address and per client address |
-| `api_rate_limit`, `api_rate_window` | per-client budget for `/api/v1/validate` (0 disables) |
+| `api_rate_limit`, `api_rate_window` | per-client budget for `/api/v1/validate` and the account API together (0 disables) |
 | `avatars`, `avatar_size`, `avatar_rate_limit`, `avatar_rate_window` | whether `/avatar/` and the picture actions exist, the side in pixels an upload must have, and uploads per account per window |
 | `radius.*` | whether names the CSV file lacks are checked by RADIUS, and the `radius` step, `503` and `groups` claims that brings |
 
 API clients live in the `api_clients` table and are managed with
-`signet client-add`, `client-list` and `client-revoke`; only a hash of each key
-is stored, so a key is shown exactly once.
+`signet client-add` (`--allow` gives rights), `client-list` and `client-revoke`;
+only a hash of each key is stored, so a key is shown exactly once.
 
 ---
 
@@ -809,9 +877,9 @@ is stored, so a key is shown exactly once.
    is different: over budget it answers `429`.
 4. `POST /email-pin/send` answers 200 whether or not the message reached the mail
    system, so that it shows nothing about which accounts exist. A refusal is logged.
-5. Removing an account from the CSV file by hand, or setting `locked`, stops new
-   logins but leaves existing sessions valid until they expire.
-   `signet user-delete` ends them.
+5. Removing an account from the CSV file by hand, or setting `locked` by hand,
+   stops new logins but leaves existing sessions valid until they expire.
+   `signet user-delete`, `signet user-lock` and `POST /api/v1/account/lock` end them.
 6. `SIGHUP` reads the configuration and templates again, but settings such as
    the listen address need a restart; the log names them.
 

@@ -509,6 +509,9 @@ func (s *Server) setupRoutes() {
 
 	// API
 	s.mux.HandleFunc("/api/v1/validate", s.handleValidate)
+	s.mux.HandleFunc("/api/v1/account/lock", s.handleAccountLock)
+	s.mux.HandleFunc("/api/v1/account/unlock", s.handleAccountUnlock)
+	s.mux.HandleFunc("/api/v1/account/sessions/revoke", s.handleAccountRevoke)
 
 	// Static files
 	s.mux.Handle("/static/", http.StripPrefix("/static/", http.FileServer(filesOnly{http.Dir(s.cfg.StaticDir)})))
@@ -1390,6 +1393,27 @@ func writeValidFalse(w http.ResponseWriter, status int, message string) {
 	})
 }
 
+// apiCaller finds the registered client whose key the request carries, and
+// spends one call of its budget.  Without one it answers the status and the
+// message to refuse with.  what names the endpoint in the log.
+func (s *Server) apiCaller(r *http.Request, what string) (*apiclient.Client, int, string) {
+	apiKey := strings.TrimSpace(r.Header.Get("X-API-Key"))
+	if apiKey == "" {
+		return nil, http.StatusUnauthorized, "X-API-Key header required"
+	}
+	client, err := s.apiClients.Lookup(r.Context(), apiKey)
+	if err != nil {
+		s.logger.Warn(fmt.Sprintf("%s API: rejected API key: %v", what, err))
+		return nil, http.StatusUnauthorized, "invalid API key"
+	}
+	if !s.apiLimiter.Allow(client.Name) {
+		s.logger.Warn(fmt.Sprintf("rate limited: %s API for client %q from %s",
+			what, client.Name, s.clients.Addr(r)))
+		return nil, http.StatusTooManyRequests, "rate limit exceeded"
+	}
+	return client, 0, ""
+}
+
 // handleValidate handles the /api/v1/validate endpoint: a registered
 // application presents its API key and a session cookie and learns who the
 // cookie belongs to.
@@ -1427,21 +1451,9 @@ func (s *Server) handleValidate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	apiKey := strings.TrimSpace(r.Header.Get("X-API-Key"))
-	if apiKey == "" {
-		writeValidFalse(w, http.StatusUnauthorized, "X-API-Key header required")
-		return
-	}
-	client, err := s.apiClients.Lookup(r.Context(), apiKey)
-	if err != nil {
-		s.logger.Warn(fmt.Sprintf("validate: rejected API key: %v", err))
-		writeValidFalse(w, http.StatusUnauthorized, "invalid API key")
-		return
-	}
-	if !s.apiLimiter.Allow(client.Name) {
-		s.logger.Warn(fmt.Sprintf("rate limited: validation API for client %q from %s",
-			client.Name, s.clients.Addr(r)))
-		writeValidFalse(w, http.StatusTooManyRequests, "rate limit exceeded")
+	client, status, message := s.apiCaller(r, "validation")
+	if client == nil {
+		writeValidFalse(w, status, message)
 		return
 	}
 

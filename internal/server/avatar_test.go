@@ -216,7 +216,7 @@ func TestAvatarRateLimit(t *testing.T) {
 func TestAvatarInTheValidationAPI(t *testing.T) {
 	s := avatarServer(t)
 	c := signedIn(t, s, recoveryUser, "tok", 0)
-	key, err := s.apiClients.Create(context.Background(), "app", nil)
+	key, err := s.apiClients.Create(context.Background(), "app", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

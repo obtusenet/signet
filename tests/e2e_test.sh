@@ -93,6 +93,10 @@ code() { http --output /dev/null --write-out '%{http_code}' "$@"; }
 "$SIGNET" user-add -config "$CONFIG" "$USER_ADDR" "$PASSWORD" > /dev/null || { echo "user-add failed" >&2; exit 1; }
 API_KEY="$("$SIGNET" client-add -config "$CONFIG" e2e | sed -n 's/^API key.*: //p')"
 [[ -n "$API_KEY" ]] || { echo "client-add printed no key" >&2; exit 1; }
+LOCK_ADDR="locked@example.com"
+"$SIGNET" user-add -config "$CONFIG" "$LOCK_ADDR" "$PASSWORD" > /dev/null || { echo "user-add failed" >&2; exit 1; }
+MEMBERS_KEY="$("$SIGNET" client-add -config "$CONFIG" -allow lock,unlock,revoke members | sed -n 's/^API key.*: //p')"
+[[ -n "$MEMBERS_KEY" ]] || { echo "client-add -allow printed no key" >&2; exit 1; }
 
 "$SIGNET" serve -config "$CONFIG" > "$LOG" 2>&1 &
 SERVER=$!
@@ -187,6 +191,41 @@ check "the second is gone" 401 "$(code -b "$REVOKE_JAR.2" http://localhost/sessi
 contains "again finds none" "has no sessions" "$("$SIGNET" session-revoke -config "$CONFIG" "$USER_ADDR")"
 check "the account still signs in" 302 "$(code --data-urlencode "email=$USER_ADDR" \
     --data-urlencode "password=$PASSWORD" http://localhost/login)"
+
+echo "--- account API: lock, unlock and revoke, each a right of its own"
+LOCK_JAR="$DIR/lock.jar"
+locklogin() { code -c "$LOCK_JAR" --data-urlencode "email=$LOCK_ADDR" --data-urlencode "password=$PASSWORD" http://localhost/login; }
+account() { # path key
+    http -X POST -H "X-API-Key: $2" -H 'Content-Type: application/json' -d "{\"email\":\"$LOCK_ADDR\"}" \
+        --write-out ' %{http_code}' "http://localhost/api/v1/account/$1"
+}
+contains "client-list shows the rights" "lock,unlock,revoke" "$("$SIGNET" client-list -config "$CONFIG")"
+check "a sign-in to lock out" 302 "$(locklogin)"
+contains "a client without the right is refused" " 403" "$(account lock "$API_KEY")"
+check "and the session stays" 200 "$(code -b "$LOCK_JAR" http://localhost/session)"
+contains "lock ends the session in the same call" '"sessions":1' "$(account lock "$MEMBERS_KEY")"
+check "the session is gone" 401 "$(code -b "$LOCK_JAR" http://localhost/session)"
+check "a locked account cannot sign in" 401 "$(locklogin)"
+contains "the flag is in users.csv" "locked" "$("$SIGNET" user-list -config "$CONFIG" | grep "$LOCK_ADDR")"
+contains "locking again is harmless" '"sessions":0,"success":true}' "$(account lock "$MEMBERS_KEY")"
+contains "the lock is logged with the client" "account locked by client \"members\": $LOCK_ADDR" "$(cat "$LOG")"
+contains "unlock" '"locked":false,"success":true}' "$(account unlock "$MEMBERS_KEY")"
+check "the account signs in again" 302 "$(locklogin)"
+contains "revoke ends the session" '"sessions":1,"success":true}' "$(account sessions/revoke "$MEMBERS_KEY")"
+check "the revoked session is gone" 401 "$(code -b "$LOCK_JAR" http://localhost/session)"
+check "and the account still signs in" 302 "$(locklogin)"
+check "a browser on another site is refused" 403 "$(code -X POST -H "X-API-Key: $MEMBERS_KEY" \
+    -H 'Origin: https://elsewhere.example' -H 'Sec-Fetch-Site: cross-site' \
+    -H 'Content-Type: application/json' -d "{\"email\":\"$LOCK_ADDR\"}" http://localhost/api/v1/account/lock)"
+check "an unknown address" 404 "$(code -X POST -H "X-API-Key: $MEMBERS_KEY" -H 'Content-Type: application/json' \
+    -d '{"email":"nobody@example.com"}' http://localhost/api/v1/account/lock)"
+contains "user-lock does the same" "Locked $LOCK_ADDR and ended 1 sessions" \
+    "$("$SIGNET" user-lock -config "$CONFIG" "$LOCK_ADDR")"
+check "user-lock's session is gone" 401 "$(code -b "$LOCK_JAR" http://localhost/session)"
+check "and the account cannot sign in" 401 "$(locklogin)"
+contains "user-unlock clears the flag" "Cleared the locked flag of $LOCK_ADDR" \
+    "$("$SIGNET" user-unlock -config "$CONFIG" "$LOCK_ADDR")"
+check "and the account signs in" 302 "$(locklogin)"
 
 echo "--- email PIN, read from the log"
 send() { http -H 'Content-Type: application/json' -d "{\"email\":\"$USER_ADDR\"}" http://localhost/email-pin/send; }

@@ -3,7 +3,7 @@
 .\" SPDX-License-Identifier: MIT
 .\" $OpenBSD$
 .\"
-.Dd $Mdocdate: November 5 2026 $
+.Dd $Mdocdate: December 14 2026 $
 .Dt SIGNET 1
 .Os
 .Sh NAME
@@ -51,6 +51,10 @@
 .Op Fl confirm
 .Ar email
 .Nm
+.Cm user-lock
+.Op Fl config Ar path
+.Ar email
+.Nm
 .Cm user-unlock
 .Op Fl config Ar path
 .Ar email
@@ -71,6 +75,7 @@
 .Cm client-add
 .Op Fl config Ar path
 .Op Fl origins Ar list
+.Op Fl allow Ar rights
 .Ar name
 .Nm
 .Cm client-list
@@ -205,6 +210,21 @@ JavaScript.
 Only needed when a browser, rather than a server, calls
 .Pa /api/v1/validate ;
 such calls are answered with CORS headers for the listed origins.
+.It Fl allow Ar rights
+Comma-separated rights besides validation:
+.Li lock ,
+.Li unlock
+and
+.Li revoke ,
+for
+.Pa /api/v1/account/lock ,
+.Pa /api/v1/account/unlock
+and
+.Pa /api/v1/account/sessions/revoke
+.Pq see Xr signet-api 7 .
+Without it the client can only validate.
+Rights cannot be added later: register the application again under another
+name, then revoke the old one.
 .El
 .Sh COMMANDS
 .Bl -tag -width Ds
@@ -322,11 +342,22 @@ their authenticator and their recovery codes.
 Signing in then asks for no code until a new key is added.
 Requires
 .Fl confirm .
+.It Ar user-lock Ar email
+Set the account's
+.Dq locked
+flag in the CSV file, then end every session of the account, so that it is
+signed out everywhere and cannot sign in again.
+The flag is set first, so no sign-in starts a session in between.
+.Cm user-unlock
+undoes it; the sessions stay ended.
 .It Ar user-unlock Ar email
-Clear the account's count of failed sign-ins, ending a lock by
+Let the account sign in again: clear its
+.Dq locked
+flag, and its count of failed sign-ins, ending a lock by
 .Va account_lockout_threshold
 .Pq see Xr signet-config.yaml 5 .
-A finished sign-in, by any method, or a password recovery clears it as well.
+A finished sign-in, by any method, or a password recovery clears the count as
+well, but not the flag.
 .It Ar session-revoke Ar account
 End every session of an account, and change nothing else: it can sign in again.
 An account in the CSV file is found apart from case;
@@ -349,10 +380,12 @@ and
 .It Ar client-add Ar name
 Register an application allowed to call
 .Pa /api/v1/validate ,
-and print its API key.
+and with
+.Fl allow
+the account API, and print its API key.
 The key is shown once; only its hash is stored.
 .It Ar client-list
-List registered applications, their allowed origins and creation time.
+List registered applications, their allowed origins, rights and creation time.
 .It Ar client-revoke Ar name
 Delete a registered application.
 Its API key stops working immediately.

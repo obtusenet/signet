@@ -160,6 +160,14 @@ func migrate(database *sql.DB) error {
 		}
 	}
 
+	// What a client may do besides validating a session (apiclient.Rights).
+	// Clients registered before rights existed have none.
+	if _, err := tx.Exec(`ALTER TABLE api_clients ADD COLUMN rights TEXT NOT NULL DEFAULT ''`); err != nil &&
+		!strings.Contains(err.Error(), "duplicate column") {
+		tx.Rollback()
+		return fmt.Errorf("adding the rights column: %w", err)
+	}
+
 	if err := hashSessionTokens(tx); err != nil {
 		tx.Rollback()
 		return fmt.Errorf("hashing session tokens: %w", err)

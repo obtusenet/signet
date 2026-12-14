@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Obtuse Networking LLC
 // SPDX-License-Identifier: MIT
 
-// Package apiclient manages the applications allowed to call the validation
-// API.  A client owns an API key; only a hash of the key is stored, so a key
-// is shown once, when it is created.
+// Package apiclient manages the applications allowed to call the API.  A
+// client owns an API key; only a hash of the key is stored, so a key is shown
+// once, when it is created.  Every client may validate a session; changing an
+// account needs a right given when the client is registered.
 package apiclient
 
 import (
@@ -21,12 +22,62 @@ import (
 // ErrNotFound is returned when no client matches.
 var ErrNotFound = errors.New("api client not found")
 
+// The rights a client may be given besides validation.
+const (
+	RightLock   = "lock"   // POST /api/v1/account/lock
+	RightUnlock = "unlock" // POST /api/v1/account/unlock
+	RightRevoke = "revoke" // POST /api/v1/account/sessions/revoke
+)
+
+// Rights lists every right, in the order they are shown.
+var Rights = []string{RightLock, RightUnlock, RightRevoke}
+
+// CheckRights refuses a right that does not exist, and answers the list
+// without repeats, in the order of Rights.
+func CheckRights(rights []string) ([]string, error) {
+	want := map[string]bool{}
+	for _, r := range rights {
+		r = strings.ToLower(strings.TrimSpace(r))
+		if r == "" {
+			continue
+		}
+		known := false
+		for _, k := range Rights {
+			if r == k {
+				known = true
+			}
+		}
+		if !known {
+			return nil, fmt.Errorf("unknown right %q (known: %s)", r, strings.Join(Rights, ", "))
+		}
+		want[r] = true
+	}
+	var out []string
+	for _, k := range Rights {
+		if want[k] {
+			out = append(out, k)
+		}
+	}
+	return out, nil
+}
+
 // Client is one registered application.
 type Client struct {
 	ID             int64
 	Name           string
 	AllowedOrigins []string
+	Rights         []string
 	CreatedAt      time.Time
+}
+
+// Has reports whether the client was given right.
+func (c *Client) Has(right string) bool {
+	for _, r := range c.Rights {
+		if r == right {
+			return true
+		}
+	}
+	return false
 }
 
 // Store is the api_clients table.
@@ -54,12 +105,16 @@ func HashKey(key string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Create registers a client and returns its key.  The key cannot be
-// recovered later.
-func (s *Store) Create(ctx context.Context, name string, origins []string) (string, error) {
+// Create registers a client with its rights and returns its key.  The key
+// cannot be recovered later.
+func (s *Store) Create(ctx context.Context, name string, origins, rights []string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return "", errors.New("client name is required")
+	}
+	rights, err := CheckRights(rights)
+	if err != nil {
+		return "", err
 	}
 
 	key, err := GenerateKey()
@@ -68,8 +123,8 @@ func (s *Store) Create(ctx context.Context, name string, origins []string) (stri
 	}
 
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO api_clients (name, api_key, allowed_origins) VALUES (?, ?, ?)`,
-		name, HashKey(key), strings.Join(origins, " "))
+		`INSERT INTO api_clients (name, api_key, allowed_origins, rights) VALUES (?, ?, ?, ?)`,
+		name, HashKey(key), strings.Join(origins, " "), strings.Join(rights, " "))
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return "", fmt.Errorf("client %q already exists", name)
@@ -82,7 +137,7 @@ func (s *Store) Create(ctx context.Context, name string, origins []string) (stri
 // List returns every registered client (never the keys).
 func (s *Store) List(ctx context.Context) ([]Client, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, name, COALESCE(allowed_origins, ''), created_at
+		`SELECT id, name, COALESCE(allowed_origins, ''), rights, created_at
 		   FROM api_clients ORDER BY name`)
 	if err != nil {
 		return nil, fmt.Errorf("listing clients: %w", err)
@@ -92,11 +147,12 @@ func (s *Store) List(ctx context.Context) ([]Client, error) {
 	var out []Client
 	for rows.Next() {
 		var c Client
-		var origins string
-		if err := rows.Scan(&c.ID, &c.Name, &origins, &c.CreatedAt); err != nil {
+		var origins, rights string
+		if err := rows.Scan(&c.ID, &c.Name, &origins, &rights, &c.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scanning client: %w", err)
 		}
 		c.AllowedOrigins = strings.Fields(origins)
+		c.Rights = strings.Fields(rights)
 		out = append(out, c)
 	}
 	return out, rows.Err()
@@ -110,11 +166,11 @@ func (s *Store) Lookup(ctx context.Context, key string) (*Client, error) {
 	}
 
 	var c Client
-	var origins string
+	var origins, rights string
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, name, COALESCE(allowed_origins, ''), created_at
+		`SELECT id, name, COALESCE(allowed_origins, ''), rights, created_at
 		   FROM api_clients WHERE api_key = ?`, HashKey(key)).
-		Scan(&c.ID, &c.Name, &origins, &c.CreatedAt)
+		Scan(&c.ID, &c.Name, &origins, &rights, &c.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -122,6 +178,7 @@ func (s *Store) Lookup(ctx context.Context, key string) (*Client, error) {
 		return nil, fmt.Errorf("looking up client: %w", err)
 	}
 	c.AllowedOrigins = strings.Fields(origins)
+	c.Rights = strings.Fields(rights)
 	return &c, nil
 }
 
