@@ -35,7 +35,7 @@ import (
 var (
 	gitHash   = "unknown"
 	buildTime = "unknown"
-	version   = "0.16.3"
+	version   = "0.17.0"
 	// defaultConfig is where commands look without -config.  Packages set it at link
 	// time (-X main.defaultConfig=/etc/signet/config.yaml); a plain build reads the
 	// current directory.
