@@ -96,9 +96,9 @@ func (s *Server) handleAccount(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) renderAccountPage(w http.ResponseWriter, r *http.Request, sess *session.Session) {
-	// A RADIUS account has no password here and no keys: its password is the
-	// server's, and a key would sign it in without the server.
-	radiusAccount := s.isRadiusAccount(sess.UserEmail)
+	// A RADIUS or LDAP account has no password here and no keys: its password
+	// is the directory's, and a key would sign it in without the directory.
+	radiusAccount := s.isDirectoryAccount(sess.UserEmail)
 	hasPassword := false
 	if !radiusAccount {
 		user, err := s.accounts.Check(sess.UserEmail)
@@ -130,6 +130,7 @@ func (s *Server) renderAccountPage(w http.ResponseWriter, r *http.Request, sess 
 		"HasPassword":     hasPassword,
 		"WebAuthnEnabled": s.webauthnHandler != nil && !radiusAccount,
 		"RadiusAccount":   radiusAccount,
+		"DirectoryName":   s.directoryName(),
 		"TOTPEnabled":     s.totp != nil,
 		"TOTPKeys":        totpKeys,
 		"RecoveryLeft":    recoveryLeft,

@@ -1,0 +1,51 @@
+dn: dc=example,dc=com
+objectClass: dcObject
+objectClass: organization
+dc: example
+o: Example
+
+dn: ou=people,dc=example,dc=com
+objectClass: organizationalUnit
+ou: people
+
+dn: ou=services,dc=example,dc=com
+objectClass: organizationalUnit
+ou: services
+
+dn: ou=groups,dc=example,dc=com
+objectClass: organizationalUnit
+ou: groups
+
+dn: cn=signet,ou=services,dc=example,dc=com
+objectClass: organizationalRole
+objectClass: simpleSecurityObject
+cn: signet
+userPassword: service-pw
+
+dn: uid=jdoe,ou=people,dc=example,dc=com
+objectClass: inetOrgPerson
+uid: jdoe
+cn: J Doe
+sn: Doe
+mail: jdoe@example.com
+title: Engineer
+userPassword: jdoe-pw
+
+dn: uid=jane,ou=people,dc=example,dc=com
+objectClass: inetOrgPerson
+uid: jane
+cn: Jane
+sn: Roe
+mail: jane@example.com
+userPassword: jane-pw
+
+dn: cn=wiki-admins,ou=groups,dc=example,dc=com
+objectClass: groupOfNames
+cn: wiki-admins
+member: uid=jdoe,ou=people,dc=example,dc=com
+
+dn: cn=staff,ou=groups,dc=example,dc=com
+objectClass: groupOfNames
+cn: staff
+member: uid=jdoe,ou=people,dc=example,dc=com
+member: uid=jane,ou=people,dc=example,dc=com

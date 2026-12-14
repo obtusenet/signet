@@ -230,6 +230,10 @@ With
 may be a plain name, and a name the CSV file lacks is checked by the RADIUS
 servers; see
 .Sx RADIUS accounts .
+With
+.Va ldap.enabled
+the LDAP directory checks it instead; see
+.Sx LDAP accounts .
 .Bl -tag -width Ds -compact
 .It Sy 200
 JSON
@@ -251,7 +255,7 @@ is disabled, or the claims hook refused under
 .It Sy 500
 the page could not be rendered.
 .It Sy 503
-no RADIUS server gave a valid reply, for a name the CSV file lacks.
+no RADIUS or LDAP server gave a valid reply, for a name the CSV file lacks.
 .El
 .Pp
 The redirect target is, in order, the posted
@@ -313,13 +317,15 @@ has
 .Li "email":""
 and no
 .Ev Remote-Email .
+An LDAP account's address is its entry's mail.
 .Li method
 is
 .Li password ,
 .Li email_pin ,
-.Li webauthn
+.Li webauthn ,
+.Li radius
 or
-.Li radius ,
+.Li ldap ,
 followed by
 .Li +
 and the second step when there was one.
@@ -392,8 +398,13 @@ runs in
 seconds; past that the stored claims are answered with
 .Li "claims_refreshed":false ,
 as when the hook fails.
-Without a configured hook the parameter does nothing.
+Without a configured hook the parameter does nothing, except for an LDAP
+account.
 For a RADIUS account the hook is given the reply stored at sign-in.
+For an LDAP account the entry and its groups are read again first, hook or not;
+when no LDAP server answers the claims stay and
+.Li "claims_refreshed"
+is false.
 .It Cm GET /logout , Cm POST /logout
 Deletes the session row and expires the cookie
 .Pq Li Max-Age=0 .
@@ -628,6 +639,64 @@ step, and adds only an app.
 .Pa /account
 shows its apps and picture, and refuses a password change with
 .Sy 403 .
+.Ss LDAP accounts
+With
+.Va ldap.enabled ,
+which cannot be on with
+.Va radius.enabled ,
+a password for a name the CSV file does not have is checked by an LDAP
+directory; see
+.Xr signet-config.yaml 5 .
+Signet searches for the one entry
+.Va ldap.user_filter
+gives, reads its groups, then binds as the entry with the password.
+.Bl -tag -width Ds
+.It Accepted
+As a password.
+The session's account is the entry's
+.Va ldap.name_attribute ,
+not what was typed, so
+.Li jdoe
+and
+.Li jdoe@example.com
+reach one account.
+Its
+.Li email
+and
+.Ev Remote-Email
+are the entry's mail.
+The
+.Li method
+is
+.Li ldap ,
+and the claims are
+.Li {"groups":[...]}
+or the hook's answer.
+An app's code may follow
+.Pq Li ldap+totp .
+An entry whose name the CSV file has is refused with
+.Sy 401 .
+.It Refused
+A wrong password, no entry, or more than one:
+.Sy 401 ,
+counted as a failed sign-in.
+An empty password is refused without asking the directory.
+.It No answer
+From any server, or a search account or certificate that fails:
+.Sy 503 ,
+not counted against the account.
+.It Refresh
+.Cm GET /session?claims=refresh
+reads the entry and its groups again.
+No answer keeps the claims, and the session.
+An entry gone, or no longer matching the filter, keeps the session with no
+groups.
+.El
+.Pp
+Otherwise an LDAP account is a RADIUS one: no password, PIN, recovery,
+registration or key here, an app as its only second factor, and
+.Sy 403
+for a password change.
 .Ss Account
 .Bl -tag -width Ds
 .It Cm GET /account

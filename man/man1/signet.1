@@ -91,10 +91,11 @@
 is a web authentication system.
 Users sign in with a password, a WebAuthn security key, or a PIN sent by email,
 optionally followed by a TOTP code, and receive a signed session cookie.
-Passwords are checked against the CSV file, or, for names it does not have and
-with
-.Va radius.enabled ,
-by RADIUS servers.
+Passwords are checked against the CSV file, or, for names it does not have,
+by RADIUS servers with
+.Va radius.enabled
+or an LDAP directory with
+.Va ldap.enabled .
 .Pp
 .Nm
 reads its configuration from a YAML file
@@ -361,10 +362,11 @@ well, but not the flag.
 .It Ar session-revoke Ar account
 End every session of an account, and change nothing else: it can sign in again.
 An account in the CSV file is found apart from case;
-any other name is a RADIUS account's, matched exactly as it was typed.
-This is how a RADIUS account is signed out here.
-Its server decides whether it may sign in again, and is not told: RADIUS has no
-request by which a client ends a session on the server.
+any other name is a RADIUS or LDAP account's, matched exactly as it was typed;
+for LDAP that is the entry's
+.Va ldap.name_attribute .
+This is how such an account is signed out here.
+Its directory decides whether it may sign in again, and is not told.
 .It Ar avatar-remove Ar email
 Remove the account's picture, which then stops being served.
 The account can set a new one, if
@@ -493,7 +495,7 @@ flag, stops new logins but leaves existing sessions valid until they expire.
 The account commands other than
 .Cm session-revoke
 work on the CSV file only.
-A RADIUS account is disabled on its server, and
+A RADIUS or LDAP account is disabled in its directory, and
 .Cm session-revoke
 ends its sessions here.
 Use

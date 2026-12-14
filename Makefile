@@ -3,7 +3,7 @@
 
 .PHONY: vuln vuln-box vuln-host vuln-current build-current test-go-current all build test regress test-go test-js test-hooks test-license test-configs test-sbom sbom configs test-unit test-e2e test-web-servers test-web-servers-tree screenshots clean run \
 	fmt vet lint install distfile man install-man \
-	build-package deploy-package box check-dist release docker-image test-docker test-radius test-web test-linux deb test-deb freebsd-package test-freebsd
+	build-package deploy-package box check-dist release docker-image test-docker test-radius test-ldap test-ldap-box test-web test-linux deb test-deb freebsd-package test-freebsd
 
 BINARY_NAME=signet
 BUILD_DIR=build
@@ -119,6 +119,21 @@ test-docker: docker-image
 # NAS-Identifier, a challenge.  Pulls the image; not part of `make test`.
 test-radius: all
 	tests/radius_test.sh $(BUILD_DIR)/$(BINARY_NAME)
+
+# Signet against OpenLDAP in Docker (alpine with slapd); not part of make test.
+test-ldap: all
+	tests/ldap_test.sh $(BUILD_DIR)/$(BINARY_NAME)
+
+# Signet against OpenBSD's ldapd(8) on TESTBOX, from this tree, as
+# test-web-servers-tree sends it.
+test-ldap-box:
+	$(call need,TESTBOX)
+	{ git ls-files; git ls-files --others --exclude-standard; } | grep -v -e '^dist/' -e '^build/' | \
+		sort -u | tar -czf - -T - | ssh $(TESTBOX) \
+		'd=/tmp/signet-ldap-tree && mkdir -p $$d && tar -xzf - -C $$d && \
+		(cd $$d && GOFLAGS=-mod=vendor GOPROXY=off go build -o build/signet ./cmd/signet && \
+		 GOFLAGS=-mod=vendor GOPROXY=off go build -o build/ldapload ./tests/ldap/ldapload) && \
+		SIGNET_BIN=$$d/build/signet LDAPLOAD=$$d/build/ldapload sh $$d/tests/ldap_box_test.sh'
 
 # examples/web-servers/ as shipped, on the test box, with throwaway instances on
 # spare ports; running services are left alone.  Not part of `make test`.

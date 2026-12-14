@@ -3,7 +3,7 @@
 .\" SPDX-License-Identifier: MIT
 .\" $OpenBSD$
 .\"
-.Dd $Mdocdate: November 29 2026 $
+.Dd $Mdocdate: December 14 2026 $
 .Dt SIGNET-CONFIG.YAML 5
 .Os
 .Sh NAME
@@ -899,6 +899,154 @@ and the log names each server's problem.
 PAP over UDP hides the password with MD5 and the shared secret, and MS-CHAPv2
 can be attacked offline from a captured exchange.
 Keep RADIUS on a trusted network, or under IPsec.
+.Pp
+The LDAP client, the other way to check the passwords of names the CSV file
+does not have.
+It cannot be on together with
+.Li radius.enabled .
+A name the file has never goes to the directory, and a local account shadows a
+directory one, as for RADIUS.
+A sign-in searches for the one entry
+.Li ldap.user_filter
+gives, as
+.Li ldap.bind_dn
+or anonymously, reads its groups, and then binds as that entry with the
+password.
+No entry, more than one, or a refused bind is a wrong password and counts as a
+failed sign-in; no server answering fails with
+.Sy 503
+and counts as nothing.
+An empty password never reaches the directory: a simple bind without one is an
+unauthenticated bind (RFC 4513 section 5.1.2), which many servers accept.
+Every value placed in a filter is escaped (RFC 4515 section 3).
+.Pp
+The account's name in sessions,
+.Li Remote-User
+and
+.Cm signet session-revoke
+is the entry's
+.Li ldap.name_attribute ,
+not what was typed, so a sign-in by user name and one by mail address reach the
+same account.
+An entry whose name the CSV file has is refused.
+Its address
+.Pq Li Remote-Email , No and Dq email
+is the entry's
+.Li ldap.mail_attribute
+when that is a mail address.
+An LDAP account is otherwise a RADIUS one: no password, mailed PIN, recovery or
+key here, and an authenticator app as its only second factor.
+.Pp
+The claims are
+.Dq groups ,
+or what the claims hook makes of the entry; see
+.Xr signet-hooks 5 .
+Unlike RADIUS,
+.Li GET /session?claims=refresh
+reads the entry and its groups again, as
+.Li ldap.bind_dn ,
+whether or not a hook is on.
+When no server answers, the session keeps the claims it has and nobody is
+signed out.
+When the directory answers that the entry is gone, or no longer matches the
+filter, the session stays and its groups are none.
+.Bl -tag -width Ds
+.It Li ldap.enabled
+Whether LDAP checks names the CSV file lacks.
+It needs
+.Li auth_methods.password .
+Default: false.
+.It Li ldap.servers
+.Li ldaps:// Ns Ar host Ns Op : Ns Ar port
+(port 636) or
+.Li ldap:// Ns Ar host Ns Op : Ns Ar port
+(port 389) URLs, tried in order until one answers.
+.Li ldaps://
+is recommended.
+Over
+.Li ldap://
+without
+.Li ldap.start_tls
+passwords cross the network in clear; Signet allows it for directories that
+offer nothing else, and warns of it at start and on every reload.
+.It Li ldap.start_tls
+Upgrade
+.Li ldap://
+connections with StartTLS before anything is sent.
+Default: false.
+.It Li ldap.ca_file
+A file of PEM certificates to trust for the servers' certificates, for a
+private certificate authority.
+Default: none, the system's roots.
+.It Li ldap.verify_cert
+Check the server's certificate and its name.
+False accepts any certificate, so anyone on the path can pose as the directory
+and read the passwords; Signet warns of it at start and on every reload.
+Prefer
+.Li ldap.ca_file .
+Default: true.
+.It Li ldap.timeout_seconds
+How long, 1 to 60, to wait for a connection and for each operation on one
+server before trying the next.
+Default: 5.
+.It Li ldap.bind_dn , ldap.bind_password , ldap.bind_password_file
+The search account, and its password or a file holding it, read at start and
+at each reload.
+With no
+.Li ldap.bind_dn
+the searches are anonymous, which the directory must allow, and refreshes are
+too.
+.It Li ldap.base_dn
+The subtree that holds the accounts.
+Required.
+.It Li ldap.user_filter
+The filter that finds an account;
+.Li {name}
+is what was typed.
+Default:
+.Li (&(objectClass=inetOrgPerson)(|(uid={name})(mail={name}))) .
+Add a condition here to keep disabled entries out.
+.It Li ldap.name_attribute
+The attribute that names the account in Signet.
+Default:
+.Li uid .
+.It Li ldap.mail_attribute
+The attribute holding the account's mail address; empty gives none.
+Default:
+.Li mail .
+.It Li ldap.groups.source
+.Dq member_of
+reads the groups from the entry's
+.Li ldap.groups.attribute ,
+as Active Directory and OpenLDAP's memberof overlay keep it;
+.Dq search
+searches
+.Li ldap.groups.base_dn
+with
+.Li ldap.groups.filter ,
+where
+.Li {dn}
+is the entry's DN.
+Default:
+.Dq member_of .
+.It Li ldap.groups.attribute
+Default:
+.Li memberOf .
+.It Li ldap.groups.base_dn , ldap.groups.filter
+For
+.Dq search .
+The filter's default is
+.Li (&(objectClass=groupOfNames)(member={dn})) .
+.It Li ldap.groups.name_attribute
+A group's name in the claims: this attribute of a group found by search, or
+this part of a group's DN.
+Default:
+.Li cn .
+.It Li ldap.hook_attributes
+More of the entry's attributes to give the claims hook, besides its name and
+mail.
+Default: none.
+.El
 .Pp
 The cookie configuration:
 .Bl -tag -width Ds

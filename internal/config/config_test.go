@@ -585,3 +585,87 @@ func TestMailBounceAddress(t *testing.T) {
 		}
 	}
 }
+
+func TestLDAPSettings(t *testing.T) {
+	dir := t.TempDir()
+	secret := filepath.Join(dir, "ldap.secret")
+	if err := os.WriteFile(secret, []byte("s3cret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	load := func(yaml string) (*Config, error) {
+		path := filepath.Join(dir, "config.yaml")
+		if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return LoadConfig(path)
+	}
+	cfg, err := load(`ldap:
+  enabled: true
+  servers: ["ldaps://ldap.example.com"]
+  bind_dn: "cn=signet,dc=example,dc=com"
+  bind_password_file: "` + secret + `"
+  base_dn: "ou=people,dc=example,dc=com"
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := cfg.LDAP
+	if !l.VerifyCert || l.TimeoutSec != 5 || l.NameAttribute != "uid" || l.MailAttribute != "mail" ||
+		l.Groups.Source != "member_of" || l.Groups.Attribute != "memberOf" || l.Groups.NameAttribute != "cn" ||
+		!strings.Contains(l.UserFilter, "{name}") {
+		t.Errorf("defaults %+v", l)
+	}
+	if w := cfg.LDAPWarnings(); len(w) != 0 {
+		t.Errorf("ldaps with verification warns: %v", w)
+	}
+	if s, err := ReadSecretFile(secret); err != nil || s != "s3cret" {
+		t.Errorf("secret %q %v", s, err)
+	}
+
+	// Plain ldap:// and verify_cert: false are allowed, and warned of.
+	cfg, err = load(`ldap: {enabled: true, servers: ["ldap://a.example.com", "ldaps://b.example.com"], base_dn: "dc=x", verify_cert: false}`)
+	if err != nil {
+		t.Fatalf("plain ldap: %v", err)
+	}
+	w := strings.Join(cfg.LDAPWarnings(), "\n")
+	if !strings.Contains(w, "ldap://a.example.com without TLS") || !strings.Contains(w, "verify_cert is false") {
+		t.Errorf("warnings: %s", w)
+	}
+	cfg, err = load(`ldap: {enabled: true, servers: ["ldap://a.example.com"], start_tls: true, base_dn: "dc=x"}`)
+	if err != nil || len(cfg.LDAPWarnings()) != 0 {
+		t.Errorf("start_tls: %v %v", err, cfg.LDAPWarnings())
+	}
+
+	base := `enabled: true, servers: ["ldaps://a"], base_dn: "dc=x"`
+	bad := map[string]string{
+		"with radius":       "radius: {enabled: true, nas_identifier: wiki, servers: [{address: a, secret: x}]}\nldap: {" + base + "}",
+		"no servers":        `ldap: {enabled: true, base_dn: "dc=x"}`,
+		"http":              `ldap: {enabled: true, servers: ["http://a"], base_dn: "dc=x"}`,
+		"no base":           `ldap: {enabled: true, servers: ["ldaps://a"]}`,
+		"no {name}":         "ldap: {" + base + `, user_filter: "(uid=x)"}`,
+		"unbalanced":        "ldap: {" + base + `, user_filter: "(uid={name}"}`,
+		"two passwords":     "ldap: {" + base + `, bind_dn: "cn=s", bind_password: x, bind_password_file: ` + secret + "}",
+		"dn sans password":  "ldap: {" + base + `, bind_dn: "cn=s"}`,
+		"password sans dn":  "ldap: {" + base + `, bind_password: x}`,
+		"missing file":      "ldap: {" + base + `, bind_dn: "cn=s", bind_password_file: ` + secret + ".gone}",
+		"missing ca":        "ldap: {" + base + `, ca_file: /nonexistent/ca.pem}`,
+		"timeout":           "ldap: {" + base + `, timeout_seconds: 0}`,
+		"group source":      "ldap: {" + base + `, groups: {source: nis}}`,
+		"search sans base":  "ldap: {" + base + `, groups: {source: search}}`,
+		"search sans {dn}":  "ldap: {" + base + `, groups: {source: search, base_dn: "ou=g", filter: "(member=x)"}}`,
+		"no name attribute": "ldap: {" + base + `, name_attribute: ""}`,
+		"no passwords":      "auth_methods: {password: disabled}\nldap: {" + base + "}",
+		"unknown key":       "ldap: {" + base + ", verify: false}",
+	}
+	for name, yaml := range bad {
+		if _, err := load(yaml); err == nil {
+			t.Errorf("%s: loaded", name)
+		}
+	}
+	if _, err := load("ldap: {enabled: true, servers: [\"ldaps://a\"], base_dn: \"dc=x\", groups: {source: search, base_dn: \"ou=g\"}}"); err != nil {
+		t.Errorf("group search with the default filter: %v", err)
+	}
+	if _, err := load("ldap: {enabled: false, servers: [\"http://a\"]}"); err != nil {
+		t.Errorf("off: %v", err)
+	}
+}

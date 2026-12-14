@@ -54,7 +54,8 @@ listens, and `protocol` says how.
     key unreadable.
   - API keys are stored as SHA-256 hashes and shown once.
 
-Accounts that `users.csv` does not have can be checked by RADIUS servers (below).
+Accounts that `users.csv` does not have can be checked by RADIUS servers or by an
+LDAP directory (below), one or the other.
 
 ## Sessions and the cookie
 
@@ -179,6 +180,40 @@ Accounts that `users.csv` does not have can be checked by RADIUS servers (below)
   own limits, since RFC 2865 §5.44 forbids both attributes in a request.
 - PAP over UDP and MS-CHAPv2 are weak against someone on the network path. Keep
   RADIUS on a trusted network, or under IPsec.
+
+## LDAP accounts
+
+- **Signet is an LDAP client** (go-ldap, MIT), as the other way to check the
+  passwords of names `users.csv` lacks. RADIUS and LDAP are not on together, so a
+  name means one thing on an instance. Everything above about RADIUS accounts holds
+  unless said here: `users.csv` first, a local account shadows a directory one, the
+  directory's password decision is final, an app is the only second factor, no
+  answer fails closed and is not counted.
+- **Search, then bind.** The search account (or an anonymous search) finds the one
+  entry `ldap.user_filter` gives, and its groups; only then does Signet bind as the
+  entry with the password. Zero or several entries are a wrong password. A template
+  DN was not offered: it allows sign-in by one name only, and no refresh.
+- **Two rules the protocol needs.** An empty password never reaches a bind: a simple
+  bind with a name and no password is an unauthenticated bind (RFC 4513 §5.1.2),
+  which many servers answer with success. Every value in a filter is escaped
+  (RFC 4515 §3), so a name cannot change the filter.
+- **The account is the entry, not what was typed.** Its name in sessions is
+  `ldap.name_attribute`, so a user name and a mail address reach one account and
+  one set of sessions, and its address is the entry's mail. An entry whose name
+  `users.csv` has is refused, since it would sign into that local account's
+  sessions.
+- **Groups follow the directory.** `memberOf` (Active Directory, OpenLDAP's
+  overlay) or a group search, chosen in the configuration. A claims refresh reads
+  the entry and its groups again as the search account, which RADIUS cannot do
+  without the password. An outage keeps the session's claims, so no one is signed
+  out because the directory is down. An entry the directory says is gone, or no
+  longer matches the filter, keeps its session with no groups: ending sessions is
+  left to `signet session-revoke`.
+- **Transport is the administrator's choice.** `ldaps://` is recommended;
+  `ldap://` may be upgraded with StartTLS, or used in clear where nothing else is
+  possible, and `verify_cert: false` accepts any certificate. Both clear text and an
+  unchecked certificate are warned of at every start and reload, since either
+  hands the passwords to whoever is on the path.
 
 ## Limits and lockout
 

@@ -64,8 +64,12 @@ which says whether the sign-in is recent enough to change anything,
 .Va .HasPassword ,
 .Va .WebAuthnEnabled ,
 .Va .RadiusAccount ,
-true for an account whose password is a RADIUS server's, which has neither a
-password nor keys here,
+true for an account whose password is a RADIUS server's or an LDAP
+directory's, which has neither a password nor keys here,
+.Va .DirectoryName ,
+.Dq RADIUS
+or
+.Dq LDAP ,
 .Va .TOTPEnabled ,
 .Va .TOTPKeys ,
 each with
@@ -172,6 +176,8 @@ is enabled.
 Boolean.
 True when
 .Va radius.enabled
+or
+.Va ldap.enabled
 is, and a name that is not a mail address may sign in by password.
 The shipped template then asks for an
 .Dq email address or user name

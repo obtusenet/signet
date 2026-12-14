@@ -3,7 +3,7 @@
 .\" SPDX-License-Identifier: MIT
 .\" $OpenBSD$
 .\"
-.Dd $Mdocdate: November 29 2026 $
+.Dd $Mdocdate: December 14 2026 $
 .Dt SIGNET-HOOKS 5
 .Os
 .Sh NAME
@@ -71,14 +71,18 @@ Signet writes one line of JSON to the hook's standard input and closes it:
 Always
 .Dq claim_request .
 .It Li email
-The account: the address the user signed in with, or for a RADIUS account the
-name exactly as typed, which need not be an address.
+The account: the address the user signed in with, for a RADIUS account the
+name exactly as typed, which need not be an address, or for an LDAP account
+the entry's
+.Li ldap.name_attribute .
 .It Li source
 Where the account is:
 .Dq local
 for the CSV file, or
 .Dq radius
-for one a RADIUS server accepted.
+for one a RADIUS server accepted, or
+.Dq ldap
+for one an LDAP directory accepted.
 .It Li radius
 With
 .Dq radius
@@ -118,6 +122,35 @@ and
 .Li radius.max_idle_timeout
 let them count; absent when the reply had none.
 .El
+.It Li ldap
+With
+.Dq ldap
+only, what the directory said of the entry, at sign-in or at the last refresh
+that reached it:
+.Bl -tag -width attributes
+.It Li dn
+The entry's DN.
+.It Li login
+What was typed at sign-in, which
+.Li ldap.user_filter
+matched.
+.It Li name , mail
+The entry's
+.Li ldap.name_attribute
+and
+.Li ldap.mail_attribute ;
+.Li mail
+is empty when it is not a mail address.
+.It Li groups
+The group names, as
+.Li ldap.groups
+finds them; an empty array when there are none, or when a refresh found the
+entry gone.
+.It Li attributes
+The entry's name, mail and
+.Li ldap.hook_attributes ,
+each an array of values, by the names the configuration gives them.
+.El
 .El
 .Pp
 A RADIUS request:
@@ -128,9 +161,19 @@ A RADIUS request:
    {"type":26,"vendor":12356,"vendor_type":1,"value":"ops"}]}}
 .Ed
 .Pp
+An LDAP request:
+.Bd -literal -offset indent
+{"type":"claim_request","email":"jdoe","source":"ldap",
+ "ldap":{"dn":"uid=jdoe,ou=people,dc=example,dc=com","login":"jdoe@example.com",
+  "name":"jdoe","mail":"jdoe@example.com","groups":["wiki-admins","staff"],
+  "attributes":{"mail":["jdoe@example.com"],"title":["Engineer"],"uid":["jdoe"]}}}
+.Ed
+.Pp
 The hook's claims replace the groups: to pass them on, answer them.
-Without a hook, a RADIUS account's claims are
+Without a hook, a RADIUS or LDAP account's claims are
 .Li {"groups":[...]} .
+A claims refresh of an LDAP account reads the directory again before it asks
+the hook; when no server answers, the hook is not run and the claims stay.
 .Pp
 A hook should ignore members it does not know,
 since a later version may add some.

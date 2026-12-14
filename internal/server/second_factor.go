@@ -36,11 +36,12 @@ const spentStepPINMessage = "Too many wrong PINs. Start again."
 //     (auth.ErrUseSecurityKey);
 //  4. adding an app or a key, when the account has neither.
 //
-// A RADIUS account (method auth.MethodRadius) takes only an app's code: its
-// address need not be a mailbox, and a key would sign it in without the server.
+// A RADIUS or LDAP account (auth.IsDirectoryMethod) takes only an app's code:
+// its name need not be a mailbox here, and a key would sign it in without the
+// directory.
 func (s *Server) secondStep(ctx context.Context, address, method string, facts claims.Facts) (string, string, error) {
 	data := facts.String()
-	radiusAccount := method == auth.MethodRadius
+	radiusAccount := auth.IsDirectoryMethod(method)
 	if s.totp != nil {
 		has, err := s.totp.HasKeys(ctx, address)
 		if err != nil {
@@ -111,7 +112,7 @@ func (s *Server) askForStep(w http.ResponseWriter, r *http.Request, pending, ste
 	switch step {
 	case otp.StepEnrol:
 		_, method, _, _ := s.steps.Step(r.Context(), pending)
-		s.renderEnrolStep(w, r, loginStep{Pending: pending, radius: method == auth.MethodRadius}, http.StatusOK)
+		s.renderEnrolStep(w, r, loginStep{Pending: pending, radius: auth.IsDirectoryMethod(method)}, http.StatusOK)
 	default:
 		s.renderLoginStep(w, r, loginStep{Pending: pending, Step: step}, http.StatusOK)
 	}
@@ -122,7 +123,7 @@ func (s *Server) askForStep(w http.ResponseWriter, r *http.Request, pending, ste
 func (s *Server) stepSession(w http.ResponseWriter, r *http.Request, address, firstMethod, sessionMethod string, facts claims.Facts) (*http.Cookie, bool) {
 	var authCookie *http.Cookie
 	var err error
-	if firstMethod == auth.MethodRadius {
+	if auth.IsDirectoryMethod(firstMethod) {
 		authCookie, err = s.passwordAuth.CreateSessionFacts(r.Context(), address, sessionMethod, facts)
 	} else if firstMethod == "email_pin" && s.emailPINAuth != nil {
 		authCookie, err = s.emailPINAuth.CreateSession(r.Context(), address, sessionMethod)
@@ -205,7 +206,7 @@ func (s *Server) renderEnrolStep(w http.ResponseWriter, r *http.Request, step lo
 //     after which the key signs in by itself.
 func (s *Server) enrolStep(w http.ResponseWriter, r *http.Request, pending, address, method string, facts claims.Facts) {
 	ctx := r.Context()
-	radiusAccount := method == auth.MethodRadius
+	radiusAccount := auth.IsDirectoryMethod(method)
 	page := func(step loginStep, status int) {
 		step.Pending = pending
 		step.radius = radiusAccount

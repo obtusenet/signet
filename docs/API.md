@@ -15,8 +15,9 @@ man-page form is `signet-api(7)`.
   `signetid` and can describe the session behind it.
 - Sign in: `POST /login` (form-encoded) with `email`, `password` and an optional
   `referrer`. Send `Accept: application/json` to receive JSON instead of a 302.
-  With RADIUS on, `email` may be a plain name, which RADIUS servers check
-  (section 4.7e); such an account's `email` in `/session` is empty.
+  With RADIUS or LDAP on, `email` may be a plain name, which the directory
+  checks (sections 4.7e and 4.7f). A RADIUS account's `email` in `/session` is
+  empty; an LDAP account's is its entry's mail.
 - Ask about a session: `GET /session` → `200 {"valid":true,...}` or
   `401 {"valid":false,...}`. A proxy can add `?claim=tier&in=basic,vip` to get
   `403` for a session whose claim is not one of those (section 4.4).
@@ -168,7 +169,8 @@ email=a@example.com&password=secret&referrer=%2Fdashboard
 
 `referrer` is optional. The password method is selected implicitly. With
 `radius.enabled`, `email` may also be a plain name: a name the CSV file lacks is
-checked by the RADIUS servers, exactly as typed (section 4.7e).
+checked by the RADIUS servers, exactly as typed (section 4.7e). With `ldap.enabled` it is
+checked by the LDAP directory (section 4.7f).
 
 Response with `Accept: application/json`:
 
@@ -226,11 +228,12 @@ Requires the cookie. `200`:
 }
 ```
 
-`method` is one of `password`, `email_pin`, `webauthn`, `radius`, or one of
+`method` is one of `password`, `email_pin`, `webauthn`, `radius`, `ldap`, or one of
 them with the second step after a `+` (`password+totp`, `radius+challenge`). Also sets the response
 header `Remote-User` to the account, and `Remote-Email` to it when it is a mail
 address. A RADIUS account named `jdoe` has `"user":"jdoe"`, `"email":""` and no
-`Remote-Email`.
+`Remote-Email`. An LDAP account's `email` and `Remote-Email` are its entry's mail
+(section 4.7f).
 
 `avatar` is the account's picture (section 4.7d): `public_url`, then `base_path`, then
 `/avatar/{id}`, or only the path when `public_url` is not set. It is `null` when the account has
@@ -247,8 +250,11 @@ Other `error` values: `cookie not found: http: named cookie not present`,
 `invalid cookie signature`, `invalid cookie format`, `session expired`.
 
 `?claims=refresh` re-runs the claims hook and returns the new claims with
-`"claims_refreshed": true`; without a hook it is a no-op. For a RADIUS account
-the hook is given the reply stored at sign-in. Each run starts a
+`"claims_refreshed": true`; without a hook it is a no-op, except for an LDAP
+account. For a RADIUS account the hook is given the reply stored at sign-in. For
+an LDAP account the entry and its groups are read again first, hook or not
+(section 4.7f); when no LDAP server answers, the claims stay as they were and
+`"claims_refreshed"` is `false`. Each run starts a
 program, so an account gets `claims_hook.refresh_rate_limit` runs in
 `claims_hook.refresh_rate_window` seconds (6 in 60 by default). Past that the
 stored claims are answered with `"claims_refreshed": false`, as when the hook
@@ -467,6 +473,31 @@ lists. A server's challenge counts toward `second_factor` only with
 `radius.challenge_is_second_factor`; then an answered challenge is the second factor, the session's
 `method` is `radius+challenge`, and no code step follows. `/account` shows its apps and picture, and refuses a password change with
 `403`.
+
+### 4.7f LDAP accounts
+
+With `ldap.enabled` (which cannot be on with `radius.enabled`), a password for a name the CSV file
+does not have is checked by an LDAP directory (signet-config.yaml(5)). Signet searches for the one
+entry `ldap.user_filter` gives, reads its groups, then binds as the entry with the password. A name
+the file has never goes to the directory.
+
+- **Accepted**: as a password. The session's account is the entry's `ldap.name_attribute`, not what
+  was typed: `jdoe` and `jdoe@example.com` sign in to the same account `jdoe`. Its `email` and
+  `Remote-Email` are the entry's `ldap.mail_attribute`. The `method` is `ldap`, and the `claims`
+  are `{"groups":[...]}` or the claims hook's answer (signet-hooks(5)). An app's code may follow
+  (`ldap+totp`). An entry whose name the CSV file has is refused with `401`.
+- **Wrong password**, no entry, or more than one: `401`, counted as a failed sign-in of the name
+  typed. An empty password is refused without asking the directory.
+- **No answer** from any server, a search account the directory refuses, or a certificate that
+  fails: `503`, not counted against the account.
+- **Refresh**: `GET /session?claims=refresh` reads the entry and its groups again, as the search
+  account. When no server answers, the session keeps its claims (`"claims_refreshed":false`) and
+  stays signed in. When the directory says the entry is gone or no longer matches the filter, the
+  session stays and its groups are `[]`; it cannot sign in again.
+
+An LDAP account follows the RADIUS rules of section 4.7e: no password, PIN, recovery, registration
+or security key here, an app (TOTP) as its only second factor, and `403` for a password change on
+`/account`. `signet session-revoke <name>` ends its sessions, by the entry's name.
 
 ### 4.8 `POST /email-pin/send`
 
@@ -851,6 +882,7 @@ await fetch('/logout', { method: 'POST', headers: { 'Accept': 'application/json'
 | `login_source_limit`, `login_source_rate_limit`, `login_source_rate_window` | whether failed passwords are counted per client address, and how many per window; a client over it is refused even with the right password |
 | `email_rate_limit`, `email_rate_window` | PIN sends/verifies per window |
 | `claims_hook.*` | whether `claims` is populated, and `?claims=refresh` does anything |
+| `ldap.*` | whether names the CSV file lacks are checked by an LDAP directory, the `ldap` method, and what a refresh reads (section 4.7f) |
 | `base_path` | the path every route is under; empty serves from the root |
 | `password_recovery`, `public_url` | whether `/recover` offers the form; links in mail are `public_url`, then `base_path`, then the page, so `public_url` has no path when a base is set |
 | `self_registration`, `email_verification` | whether `/register` works, and whether it needs a link in mail |

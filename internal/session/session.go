@@ -160,6 +160,16 @@ func (s *Store) UpdateClaims(ctx context.Context, token, claims string) error {
 	return err
 }
 
+// UpdateClaimsFacts replaces a session's claims and the facts they were made
+// from, after a refresh that read the directory again.
+func (s *Store) UpdateClaimsFacts(ctx context.Context, token, claims, facts string) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE sessions SET claims = ?, facts = ? WHERE token = ?`,
+		claims, facts, HashToken(token),
+	)
+	return err
+}
+
 // Revoke revokes a session by token
 func (s *Store) Revoke(ctx context.Context, token string) error {
 	_, err := s.db.ExecContext(ctx,

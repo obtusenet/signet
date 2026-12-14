@@ -67,6 +67,7 @@ type PasswordAuth struct {
 	secondStep   SecondStep
 	lockout      *Lockout      // consecutive failures per account; nil when off
 	radius       *RadiusSource // addresses users.csv lacks; nil when off
+	ldap         *LDAPSource   // the same, from a directory; nil when off
 
 	// dummyHash is verified when there is no real hash to check, so a login
 	// costs the same whether or not the address exists.
@@ -244,11 +245,14 @@ func (pa *PasswordAuth) Authenticate(ctx context.Context, email, source, passwor
 		return nil, err
 	}
 
-	// Look up user.  An address users.csv lacks goes to RADIUS when it is on;
-	// one it has, in any state, never does.
+	// Look up user.  An address users.csv lacks goes to RADIUS or LDAP when
+	// one is on; one it has, in any state, never does.
 	user, err := pa.accounts.Check(email)
 	if errors.Is(err, csv.ErrUserNotFound) && pa.radius != nil {
 		return pa.radiusSignIn(ctx, done, radius.Request{UserName: email, Password: passwordStr, CallingStationID: source})
+	}
+	if errors.Is(err, csv.ErrUserNotFound) && pa.ldap != nil {
+		return pa.ldapSignIn(ctx, done, email, passwordStr)
 	}
 	if err != nil {
 		// Unknown, locked and unapproved accounts all pay for a hash and

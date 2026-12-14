@@ -49,19 +49,31 @@ func (s *Server) isLocal(address string) bool {
 	return !errors.Is(err, csv.ErrUserNotFound)
 }
 
-// isRadiusAccount reports whether an account signs in through RADIUS: RADIUS is
-// on, and users.csv does not have it.
-func (s *Server) isRadiusAccount(address string) bool {
-	return s.passwordAuth.RadiusEnabled() && !s.isLocal(address)
+// isDirectoryAccount reports whether an account signs in through RADIUS or
+// LDAP: one of them is on, and users.csv does not have it.
+func (s *Server) isDirectoryAccount(address string) bool {
+	return s.passwordAuth.DirectoryEnabled() && !s.isLocal(address)
+}
+
+// directoryName names the directory that holds accounts users.csv lacks.
+func (s *Server) directoryName() string {
+	if s.passwordAuth.LDAPEnabled() {
+		return "LDAP"
+	}
+	return "RADIUS"
 }
 
 // stepAccountAllowed checks, at a second step, that the account may still sign
-// in: users.csv's policy for its accounts, and for a RADIUS one that RADIUS is
-// still on and users.csv has not since gained the address.
+// in: users.csv's policy for its accounts, and for a RADIUS or LDAP one that its
+// directory is still on and users.csv has not since gained the name.
 func (s *Server) stepAccountAllowed(address, method string) error {
-	if method == auth.MethodRadius {
-		if !s.isRadiusAccount(address) {
-			return errors.New("no longer a RADIUS account")
+	if auth.IsDirectoryMethod(method) {
+		on := s.passwordAuth.RadiusEnabled()
+		if method == auth.MethodLDAP {
+			on = s.passwordAuth.LDAPEnabled()
+		}
+		if !on || s.isLocal(address) {
+			return fmt.Errorf("no longer a %s account", method)
 		}
 		return nil
 	}
@@ -153,7 +165,7 @@ func (s *Server) finishPasswordSignIn(w http.ResponseWriter, r *http.Request, em
 		s.askRadiusChallenge(w, r, challenge, round)
 		return
 	}
-	if errors.Is(err, auth.ErrRadiusUnavailable) {
+	if errors.Is(err, auth.ErrRadiusUnavailable) || errors.Is(err, auth.ErrLDAPUnavailable) {
 		s.logger.Error(fmt.Sprintf("sign-in of %s from %s: %v", email, s.clients.Addr(r), err))
 		s.loginReply(w, r, http.StatusServiceUnavailable,
 			map[string]interface{}{"success": false, "error": radiusUnavailableMessage},

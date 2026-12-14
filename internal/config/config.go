@@ -19,6 +19,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/obtusenet/signet/internal/clientaddr"
+	"github.com/obtusenet/signet/internal/ldapdir"
 	"github.com/obtusenet/signet/internal/password"
 	"github.com/obtusenet/signet/internal/radius"
 )
@@ -135,6 +136,9 @@ type Config struct {
 	// Radius checks the passwords of addresses users.csv does not have.
 	Radius RadiusConfig `yaml:"radius"`
 
+	// LDAP does the same against a directory.  At most one of the two is on.
+	LDAP LDAPConfig `yaml:"ldap"`
+
 	AuthMethods map[string]string `yaml:"auth_methods"`
 
 	// Legacy names the keys LoadConfig still reads by hand, renamed or removed
@@ -196,6 +200,43 @@ type RadiusServerConfig struct {
 	Secret     string `yaml:"secret"`
 	SecretFile string `yaml:"secret_file"`
 	Auth       string `yaml:"auth"` // "pap" (default) or "mschapv2"
+}
+
+// LDAPConfig is the directory that checks the passwords of names users.csv
+// does not have: search for the entry, then bind as it.
+type LDAPConfig struct {
+	Enabled bool `yaml:"enabled"`
+	// Servers are ldap:// or ldaps:// URLs, tried in order.
+	Servers  []string `yaml:"servers"`
+	StartTLS bool     `yaml:"start_tls"` // ldap:// only: upgrade before binding
+	CAFile   string   `yaml:"ca_file"`   // PEM roots; empty: the system's
+	// VerifyCert false accepts any server certificate.
+	VerifyCert bool `yaml:"verify_cert"`
+	TimeoutSec int  `yaml:"timeout_seconds"`
+
+	// The search account; an empty BindDN searches anonymously.  At most
+	// one of BindPassword and BindPasswordFile.
+	BindDN           string `yaml:"bind_dn"`
+	BindPassword     string `yaml:"bind_password"`
+	BindPasswordFile string `yaml:"bind_password_file"`
+
+	BaseDN        string `yaml:"base_dn"`
+	UserFilter    string `yaml:"user_filter"`    // holds {name}
+	NameAttribute string `yaml:"name_attribute"` // the account's name in Signet
+	MailAttribute string `yaml:"mail_attribute"` // Remote-Email
+
+	Groups LDAPGroupsConfig `yaml:"groups"`
+	// HookAttributes are more of the entry's attributes for the claims hook.
+	HookAttributes []string `yaml:"hook_attributes"`
+}
+
+// LDAPGroupsConfig says where an account's groups come from.
+type LDAPGroupsConfig struct {
+	Source        string `yaml:"source"`         // "member_of" or "search"
+	Attribute     string `yaml:"attribute"`      // member_of: holds group DNs
+	BaseDN        string `yaml:"base_dn"`        // search
+	Filter        string `yaml:"filter"`         // search: holds {dn}
+	NameAttribute string `yaml:"name_attribute"` // a group's name
 }
 
 // ClaimsHookConfig holds external claims hook configuration
@@ -285,6 +326,19 @@ func DefaultConfig() *Config {
 			Retries:                     2,
 			GroupAttributes:             []string{"Filter-Id"},
 			RequireMessageAuthenticator: true,
+		},
+		LDAP: LDAPConfig{
+			VerifyCert:    true,
+			TimeoutSec:    5,
+			UserFilter:    "(&(objectClass=inetOrgPerson)(|(uid={name})(mail={name})))",
+			NameAttribute: "uid",
+			MailAttribute: "mail",
+			Groups: LDAPGroupsConfig{
+				Source:        "member_of",
+				Attribute:     "memberOf",
+				Filter:        "(&(objectClass=groupOfNames)(member={dn}))",
+				NameAttribute: "cn",
+			},
 		},
 		SecondFactor:        "optional",
 		SecondFactorMethods: []string{"totp", "webauthn"},
@@ -609,7 +663,137 @@ func Validate(cfg *Config) error {
 	if err := validateRadius(cfg); err != nil {
 		return err
 	}
+	if err := validateLDAP(cfg); err != nil {
+		return err
+	}
 	return nil
+}
+
+// validateLDAP checks the ldap settings when they are on.  Plain ldap:// and
+// verify_cert: false are allowed; serve warns of them (LDAPWarnings).
+func validateLDAP(cfg *Config) error {
+	l := &cfg.LDAP
+	if !l.Enabled {
+		return nil
+	}
+	if cfg.Radius.Enabled {
+		return fmt.Errorf("ldap.enabled and radius.enabled cannot both be on: one directory per instance")
+	}
+	if !cfg.MethodEnabled("password") {
+		return fmt.Errorf("ldap.enabled needs auth_methods.password: LDAP checks passwords")
+	}
+	if len(l.Servers) == 0 {
+		return fmt.Errorf("ldap.servers must list at least one ldap:// or ldaps:// URL")
+	}
+	for i, s := range l.Servers {
+		if _, err := ldapdir.ParseServer(s); err != nil {
+			return fmt.Errorf("ldap.servers[%d]: %w", i, err)
+		}
+	}
+	if l.TimeoutSec < 1 || l.TimeoutSec > 60 {
+		return fmt.Errorf("ldap.timeout_seconds must be 1 to 60")
+	}
+	if l.CAFile != "" {
+		if _, err := os.ReadFile(l.CAFile); err != nil {
+			return fmt.Errorf("ldap.ca_file: %w", err)
+		}
+	}
+	if l.BindPassword != "" && l.BindPasswordFile != "" {
+		return fmt.Errorf("ldap: give bind_password or bind_password_file, not both")
+	}
+	if l.BindDN == "" && (l.BindPassword != "" || l.BindPasswordFile != "") {
+		return fmt.Errorf("ldap: a bind password without bind_dn (leave both empty to search anonymously)")
+	}
+	if l.BindDN != "" && l.BindPassword == "" && l.BindPasswordFile == "" {
+		return fmt.Errorf("ldap.bind_dn needs bind_password or bind_password_file")
+	}
+	// Read here too, so a reload with an unreadable file keeps the running server.
+	if l.BindPasswordFile != "" {
+		if _, err := ReadSecretFile(l.BindPasswordFile); err != nil {
+			return fmt.Errorf("ldap.bind_password_file: %w", err)
+		}
+	}
+	if l.BaseDN == "" {
+		return fmt.Errorf("ldap.base_dn is empty: name the subtree that holds the accounts")
+	}
+	if !strings.Contains(l.UserFilter, "{name}") || !balancedFilter(l.UserFilter) {
+		return fmt.Errorf("ldap.user_filter must be a parenthesised filter holding {name}")
+	}
+	if l.NameAttribute == "" {
+		return fmt.Errorf("ldap.name_attribute is empty: it names the account in sessions")
+	}
+	switch l.Groups.Source {
+	case "member_of":
+		if l.Groups.Attribute == "" {
+			return fmt.Errorf("ldap.groups.attribute is empty")
+		}
+	case "search":
+		if l.Groups.BaseDN == "" {
+			return fmt.Errorf("ldap.groups.base_dn is empty: the group search needs a subtree")
+		}
+		if !strings.Contains(l.Groups.Filter, "{dn}") || !balancedFilter(l.Groups.Filter) {
+			return fmt.Errorf("ldap.groups.filter must be a parenthesised filter holding {dn}")
+		}
+	default:
+		return fmt.Errorf("ldap.groups.source must be member_of or search, not %q", l.Groups.Source)
+	}
+	if l.Groups.NameAttribute == "" {
+		return fmt.Errorf("ldap.groups.name_attribute is empty")
+	}
+	return nil
+}
+
+// balancedFilter reports whether f starts with "(", ends with ")" and its
+// parentheses balance: enough to catch a filter cut short in the file.
+func balancedFilter(f string) bool {
+	if !strings.HasPrefix(f, "(") || !strings.HasSuffix(f, ")") {
+		return false
+	}
+	depth := 0
+	for _, r := range f {
+		switch r {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth < 0 {
+				return false
+			}
+		}
+	}
+	return depth == 0
+}
+
+// ReadSecretFile reads a secret kept in a file, without its final line break.
+// An empty one is an error.
+func ReadSecretFile(path string) (string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	secret := strings.TrimRight(string(b), "\r\n")
+	if secret == "" {
+		return "", fmt.Errorf("%s is empty", path)
+	}
+	return secret, nil
+}
+
+// LDAPWarnings are what serve logs about the ldap settings at startup and on
+// every reload: passwords sent in clear, or to an unchecked server.
+func (c *Config) LDAPWarnings() []string {
+	l := c.LDAP
+	if !l.Enabled {
+		return nil
+	}
+	var out []string
+	if plain := ldapdir.Plaintext(l.Servers, l.StartTLS); len(plain) > 0 {
+		out = append(out, fmt.Sprintf("ldap: %s without TLS: passwords cross the network in clear; use ldaps:// or start_tls",
+			strings.Join(plain, ", ")))
+	}
+	if !l.VerifyCert && len(ldapdir.Plaintext(l.Servers, l.StartTLS)) < len(l.Servers) {
+		out = append(out, "ldap.verify_cert is false: any certificate is accepted, so anyone on the path can pose as the directory and read passwords; use ca_file for a private CA")
+	}
+	return out
 }
 
 // RadiusCeilings are the most a RADIUS reply may set a session's lifetime and

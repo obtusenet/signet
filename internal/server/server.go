@@ -39,6 +39,7 @@ import (
 	"github.com/obtusenet/signet/internal/cookie"
 	"github.com/obtusenet/signet/internal/db"
 	"github.com/obtusenet/signet/internal/email"
+	"github.com/obtusenet/signet/internal/ldapdir"
 	"github.com/obtusenet/signet/internal/logging"
 	"github.com/obtusenet/signet/internal/maillink"
 	"github.com/obtusenet/signet/internal/otp"
@@ -283,6 +284,7 @@ func New(cfg *config.Config, logger *logging.Logger, dbStore *db.DB, backend *cs
 	s.startMailLinks(dbStore)
 	s.startTOTP(dbStore, secret)
 	s.startRadius()
+	s.startLDAP()
 	s.startAvatars(dbStore)
 
 	// Per requester, never per address: a budget per address would let anyone
@@ -802,7 +804,7 @@ type loginStep struct {
 	RecoveryCodes []string     // shown once, after an app is added
 	Continue      string       // where to go after reading them
 
-	radius bool // a RADIUS account, which may not add a key here
+	radius bool // a RADIUS or LDAP account, which may not add a key here
 }
 
 // renderLoginStep shows the login page with step.
@@ -823,7 +825,7 @@ func (s *Server) renderLoginStep(w http.ResponseWriter, r *http.Request, step lo
 		"WebAuthnEnabled":      s.webauthnHandler != nil,
 		"EmailPINEnabled":      s.emailPINAuth != nil,
 		"TOTPEnabled":          s.totp != nil,
-		"RadiusEnabled":        s.passwordAuth.RadiusEnabled(),
+		"RadiusEnabled":        s.passwordAuth.DirectoryEnabled(),
 		"YubikeyEnabled":       s.authMethodEnabled("yubikey"),
 		"Referrer":             s.loginReferrer(r),
 		"AllowedRedirectHosts": s.allowedRedirectHostsJSON(),
@@ -879,9 +881,9 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Not an address, so not an account: answer as for one, without letting it
-	// near the limiter's memory or the log.  With RADIUS on, a name is an
-	// account the servers may know (exactly as typed).
-	if err := csv.ValidateEmail(email); err != nil && !(s.passwordAuth.RadiusEnabled() && validRadiusName(email)) {
+	// near the limiter's memory or the log.  With RADIUS or LDAP on, a name is
+	// an account the directory may know.
+	if err := csv.ValidateEmail(email); err != nil && !(s.passwordAuth.DirectoryEnabled() && validRadiusName(email)) {
 		s.logger.Warn(fmt.Sprintf("Login failed from %s: %v", s.clients.Addr(r), err))
 		s.loginReply(w, r, http.StatusUnauthorized,
 			map[string]interface{}{"success": false, "error": "Invalid email or password"},
@@ -1269,30 +1271,34 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// An LDAP account's refresh reads the directory again, hook or not.
+	facts, ferr := claims.ParseFacts(sess.Facts)
+	ldapAccount := ferr == nil && facts.LDAP != nil && s.passwordAuth.LDAPEnabled()
 	refreshed := false
-	if r.URL.Query().Get("claims") == "refresh" && s.claimsHook != nil {
+	if r.URL.Query().Get("claims") == "refresh" && (s.claimsHook != nil || ldapAccount) {
 		if !s.refreshLimiter.Allow(strings.ToLower(sess.UserEmail)) {
 			s.logger.Warn(fmt.Sprintf("rate limited: claims refresh for %s (claims_hook.refresh_rate_limit)", sess.UserEmail))
-		} else if facts, ferr := claims.ParseFacts(sess.Facts); ferr != nil {
+		} else if ferr != nil {
 			s.logger.Warn(fmt.Sprintf("refreshing claims for %s: %v", sess.UserEmail, ferr))
-		} else if fresh, herr := s.claimsHook.ClaimsFor(r.Context(), sess.UserEmail, facts); herr != nil {
-			s.logger.Warn(fmt.Sprintf("refreshing claims for %s: %v", sess.UserEmail, herr))
-		} else if encoded, merr := json.Marshal(fresh); merr != nil {
-			s.logger.Warn(fmt.Sprintf("encoding refreshed claims: %v", merr))
-		} else if uerr := s.sessionStore.UpdateClaims(r.Context(), token, string(encoded)); uerr != nil {
-			s.logger.Warn(fmt.Sprintf("storing refreshed claims: %v", uerr))
-		} else {
-			sess.Claims = string(encoded)
+		} else if fresh, ok := s.refreshClaims(r.Context(), sess, token, facts, ldapAccount); ok {
+			sess.Claims = fresh.claims
+			facts = fresh.facts
 			refreshed = true
 		}
 	}
 
 	// Headers a reverse proxy can copy onto the upstream request after a
-	// forward-auth check (e.g. Caddy's copy_headers).
+	// forward-auth check (e.g. Caddy's copy_headers).  An LDAP account's
+	// address is its entry's mail; any other account's is its name, when that
+	// is an address.
 	w.Header().Set("Remote-User", sess.UserEmail)
 	address := ""
-	if isAddress(sess.UserEmail) {
+	if facts.LDAP != nil {
+		address = facts.LDAP.Mail
+	} else if isAddress(sess.UserEmail) {
 		address = sess.UserEmail
+	}
+	if address != "" {
 		w.Header().Set("Remote-Email", address)
 	}
 	picture := s.avatarURL(r.Context(), sess.UserEmail)
@@ -1328,6 +1334,53 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		body["allowed"] = true
 	}
 	json.NewEncoder(w).Encode(body)
+}
+
+// refreshedClaims are a refresh's result: the claims, and the facts they came from.
+type refreshedClaims struct {
+	claims string
+	facts  claims.Facts
+}
+
+// refreshClaims makes a session's claims again and stores them.  An LDAP
+// account's entry is read first: when the directory says it is gone, its groups
+// are none; when no server answers, the session keeps the claims it has, so an
+// outage signs nobody out and changes nothing.  ok is false when nothing changed.
+func (s *Server) refreshClaims(ctx context.Context, sess *session.Session, token string, facts claims.Facts, ldapAccount bool) (refreshedClaims, bool) {
+	if ldapAccount {
+		fresh, err := s.passwordAuth.RefreshLDAP(ctx, facts)
+		switch {
+		case errors.Is(err, ldapdir.ErrNotFound):
+			s.logger.Warn(fmt.Sprintf("refreshing claims for %s: the directory no longer has it (%v); its groups are now none", sess.UserEmail, err))
+		case err != nil:
+			s.logger.Warn(fmt.Sprintf("refreshing claims for %s: %v; keeping the claims it has", sess.UserEmail, err))
+			return refreshedClaims{}, false
+		}
+		facts = fresh
+	}
+	made, err := s.claimsHook.ClaimsFor(ctx, sess.UserEmail, facts)
+	if err != nil {
+		s.logger.Warn(fmt.Sprintf("refreshing claims for %s: %v", sess.UserEmail, err))
+		return refreshedClaims{}, false
+	}
+	if made == nil {
+		made = map[string]interface{}{}
+	}
+	encoded, err := json.Marshal(made)
+	if err != nil {
+		s.logger.Warn(fmt.Sprintf("encoding refreshed claims: %v", err))
+		return refreshedClaims{}, false
+	}
+	if ldapAccount {
+		err = s.sessionStore.UpdateClaimsFacts(ctx, token, string(encoded), facts.String())
+	} else {
+		err = s.sessionStore.UpdateClaims(ctx, token, string(encoded))
+	}
+	if err != nil {
+		s.logger.Warn(fmt.Sprintf("storing refreshed claims: %v", err))
+		return refreshedClaims{}, false
+	}
+	return refreshedClaims{claims: string(encoded), facts: facts}, true
 }
 
 // writeSessionInvalid answers 401 with the standard invalid-session body.

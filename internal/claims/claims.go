@@ -32,12 +32,14 @@ type ClaimRequest struct {
 	Email  string       `json:"email"`
 	Source string       `json:"source"`
 	Radius *RadiusFacts `json:"radius,omitempty"`
+	LDAP   *LDAPFacts   `json:"ldap,omitempty"`
 }
 
 // Sources of an account, as Facts.Source and the hook's "source" name them.
 const (
 	SourceLocal  = "local"  // users.csv
 	SourceRadius = "radius" // a RADIUS server accepted it
+	SourceLDAP   = "ldap"   // an LDAP directory accepted it
 )
 
 // Facts are what a sign-in learned about the account besides who it is.  A
@@ -45,6 +47,19 @@ const (
 type Facts struct {
 	Source string       `json:"source"`
 	Radius *RadiusFacts `json:"radius,omitempty"`
+	LDAP   *LDAPFacts   `json:"ldap,omitempty"`
+}
+
+// LDAPFacts are what the directory said of the account, at sign-in or at the
+// last refresh that reached it.
+type LDAPFacts struct {
+	DN     string   `json:"dn"`
+	Login  string   `json:"login"` // what was typed, which the user filter matched
+	Name   string   `json:"name"`  // the account's name in Signet
+	Mail   string   `json:"mail"`
+	Groups []string `json:"groups"`
+	// Attributes are the name, mail and hook_attributes of the entry.
+	Attributes map[string][]string `json:"attributes"`
 }
 
 // RadiusFacts are what a RADIUS server's Access-Accept said.
@@ -89,9 +104,16 @@ func (f Facts) String() string {
 	return string(b)
 }
 
-// DefaultClaims are the claims without a hook: a RADIUS account's groups, and
-// nothing for a local one.
+// DefaultClaims are the claims without a hook: a RADIUS or LDAP account's
+// groups, and nothing for a local one.
 func (f Facts) DefaultClaims() map[string]interface{} {
+	if f.LDAP != nil {
+		groups := f.LDAP.Groups
+		if groups == nil {
+			groups = []string{}
+		}
+		return map[string]interface{}{"groups": groups}
+	}
 	if f.Radius != nil {
 		groups := f.Radius.Groups
 		if groups == nil {
@@ -139,6 +161,7 @@ func (h *ClaimsHook) ClaimsFor(ctx context.Context, email string, facts Facts) (
 		Email:  email,
 		Source: facts.Source,
 		Radius: facts.Radius,
+		LDAP:   facts.LDAP,
 	}
 
 	// Marshal request

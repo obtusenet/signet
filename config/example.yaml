@@ -161,6 +161,31 @@ radius:
   # for nothing but a second factor, such as a token code.
   challenge_is_second_factor: false
 
+# LDAP: the other way to check names users.csv lacks; not with radius.  Signet
+# searches for the one entry user_filter gives, then binds as it with the
+# password.  The account's name is name_attribute, its address mail_attribute.
+ldap:
+  enabled: false
+  servers:                          # tried in order
+    - "ldaps://ldap.example.com"    # port 636; ldap:// is 389
+  start_tls: false                  # ldap:// only: upgrade before binding
+  ca_file: ""                       # empty: the system's roots
+  verify_cert: true                 # false accepts any certificate: warned
+  timeout_seconds: 5                # per server
+  bind_dn: "cn=signet,ou=services,dc=example,dc=com"   # empty: anonymous search
+  bind_password_file: "/etc/signet/ldap.secret"         # or bind_password: "..."
+  base_dn: "ou=people,dc=example,dc=com"
+  user_filter: "(&(objectClass=inetOrgPerson)(|(uid={name})(mail={name})))"
+  name_attribute: "uid"
+  mail_attribute: "mail"
+  groups:
+    source: "member_of"             # or "search"
+    attribute: "memberOf"           # member_of
+    base_dn: "ou=groups,dc=example,dc=com"                 # search
+    filter: "(&(objectClass=groupOfNames)(member={dn}))"   # search
+    name_attribute: "cn"
+  hook_attributes: []               # more attributes for the claims hook
+
 # API
 api_rate_limit: 60
 api_rate_window: 60

@@ -19,8 +19,9 @@ it runs on OpenBSD, FreeBSD and Linux, behind Caddy, nginx or OpenBSD's httpd.
 - **Sign-in methods:** passwords (argon2id or bcrypt), security keys and passkeys
   (WebAuthn), a PIN sent by mail, and TOTP codes from an authenticator app as a
   second step.
-- **Accounts:** in a CSV file, or on RADIUS servers (PAP or MS-CHAPv2, with
-  groups) for names the file does not have. Self-registration with mail
+- **Accounts:** in a CSV file, or, for names the file does not have, on RADIUS
+  servers (PAP or MS-CHAPv2, with groups) or in an LDAP directory (search then
+  bind, with groups that a refresh reads again). Self-registration with mail
   verification and optional approval, password recovery by mail, an `/account`
   page for passwords, keys, TOTP and a picture, lockout after repeated failures,
   and a `signet` command for administrators.
@@ -329,6 +330,45 @@ RADIUS account out here.
 | `radius.require_message_authenticator` | `true` | Drop replies without one (CVE-2024-3596) |
 | `radius.challenge_is_second_factor` | `false` | An answered Access-Challenge is the sign-in's second factor, and Signet asks for none of its own. Signet cannot tell what a challenge asks for, so turn it on only when the servers challenge for nothing but a second factor |
 | `radius.max_session_timeout`, `radius.max_idle_timeout` | `0` | The most a reply's `Session-Timeout` and `Idle-Timeout` may set; 0 is `cookie_max_age` and `session_idle_timeout`, so a server can only shorten a session until these are raised |
+
+### LDAP
+
+Names that `users.csv` does not have can instead sign in with a password an LDAP
+directory checks. Signet searches for the one entry `ldap.user_filter` gives (as
+the search account, or anonymously), reads its groups, and then binds as that
+entry with the password; no entry, several, or a refused bind is a wrong
+password. An empty password never reaches the directory (RFC 4513 §5.1.2), and
+every value in a filter is escaped (RFC 4515 §3). The account's name in sessions,
+`Remote-User` and `signet session-revoke` is the entry's `ldap.name_attribute`, so
+signing in by user name or by mail address reaches one account, and
+`Remote-Email` is the entry's mail. `?claims=refresh` on `/session` reads the
+entry and its groups again; when no server answers, the session keeps the claims
+it has, and an entry gone from the directory keeps its session with no groups.
+An LDAP account is otherwise treated as a RADIUS one: TOTP is its only second
+factor here, it has no key, mailed PIN, recovery or password change, and a local
+account shadows it. `ldap` and `radius` cannot both be on.
+
+`ldaps://` is recommended. `ldap://` works too, upgraded by `start_tls`, or in
+clear, which Signet warns of when it starts and on every reload, as it does of
+`verify_cert: false`.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `ldap.enabled` | `false` | |
+| `ldap.servers` | none | `ldaps://host[:port]` or `ldap://host[:port]` URLs, tried in order until one answers |
+| `ldap.start_tls` | `false` | Upgrade `ldap://` connections with StartTLS before binding |
+| `ldap.ca_file` | none | PEM certificates to trust; none is the system's roots |
+| `ldap.verify_cert` | `true` | `false` accepts any certificate, and is warned of |
+| `ldap.timeout_seconds` | `5` | Per server, for the connection and each operation |
+| `ldap.bind_dn`, `ldap.bind_password` or `ldap.bind_password_file` | none | The search account; none searches anonymously |
+| `ldap.base_dn` | none | The subtree holding the accounts; required |
+| `ldap.user_filter` | `(&(objectClass=inetOrgPerson)(\|(uid={name})(mail={name})))` | `{name}` is what was typed, escaped; exactly one entry must match |
+| `ldap.name_attribute`, `ldap.mail_attribute` | `uid`, `mail` | The account's name in Signet, and its address |
+| `ldap.groups.source` | `member_of` | `member_of` reads `ldap.groups.attribute` (`memberOf`); `search` searches `ldap.groups.base_dn` with `ldap.groups.filter` (`(&(objectClass=groupOfNames)(member={dn}))`) |
+| `ldap.groups.name_attribute` | `cn` | A group's name in the claims |
+| `ldap.hook_attributes` | none | More of the entry's attributes for the claims hook |
+
+`make test-ldap` runs Signet against OpenLDAP in Docker.
 
 ### Logging
 

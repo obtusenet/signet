@@ -22,8 +22,9 @@ issue or pull request.
 
    `make test` must pass. Add a test for what you change. If you touch the
    package or Docker paths and have the tools, run the matching target:
-   `make test-docker`, `make test-linux` or `make test-deb`. For the RADIUS
-   client, `make test-radius` runs Signet against FreeRADIUS in Docker.
+   `make test-docker`, `make test-linux` or `make test-deb`. For the directory
+   clients, `make test-radius` runs Signet against FreeRADIUS in Docker, and
+   `make test-ldap` against OpenLDAP.
    If you change how a page looks, take the README's screenshots again and
    look at them before committing:
 

@@ -38,6 +38,7 @@ internal/
   webauthn/            security-key ceremonies, credentials, invites
   otp/                 TOTP
   radius/              RADIUS client: PAP, MS-CHAPv2, Message-Authenticator, groups
+  ldapdir/             LDAP: search then bind, groups, refresh (go-ldap); ldaptest/ fakes a server
   session/ cookie/     sessions (SQLite, tokens hashed) and signed cookies
   backend/csv/         accounts in users.csv, reloaded on change
   db/                  SQLite connection and migrations
@@ -77,6 +78,7 @@ These need Docker, and are not part of `make test`:
   `make test` uses this host's Go, which proves the minimum in `go.mod`.
 - `make test-docker`
 - `make test-radius`: Signet against FreeRADIUS in Docker
+- `make test-ldap`: Signet against OpenLDAP in Docker
 - `make test-linux`
 - `make deb` and `make test-deb`
 - `make screenshots` (`PLAYWRIGHT`): the README's pictures in `docs/screenshots`,
@@ -124,6 +126,10 @@ need `TESTBOX` or `FBSDBOX` as `user@host`, given on the command line or in
   unless `require_message_authenticator: false`. An MS-CHAPv2 Accept must prove
   the server knew the password. No answer fails closed (`503`). A RADIUS account
   never signs in by a key, a mailed PIN or recovery.
+- **LDAP:** a name `users.csv` has never goes to the directory, and an entry whose
+  name `users.csv` has is refused. An empty password never binds. Filter values
+  are escaped. No answer fails closed (`503`); a refresh with no answer keeps the
+  session's claims. An LDAP account follows the RADIUS rules above.
 - **Failures:** each JSON endpoint answers with a status code that describes the
   failure and a JSON body. `POST /login` gives a plain form a 302, and
   `Accept: application/json` gets JSON. Never mix the two.
